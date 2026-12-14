@@ -3,10 +3,15 @@ package dev.relay.chat;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DownloadManager;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -17,6 +22,7 @@ import android.text.InputType;
 import android.view.Menu;
 import android.view.MenuItem;
 import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.URLUtil;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -43,6 +49,7 @@ public class MainActivity extends Activity {
     private static final String DEFAULT_URL = "http://192.168.1.166:35555";
     private static final int FILE_CHOOSER = 1001;
     private static final int NOTIFICATION_PERMISSION = 1002;
+    private static final String CHANNEL_ID = "messages";
 
     // Set to "owner/repo" once the GitHub repository exists.
     private static final String GITHUB_REPO = "Ryboster/relay-chat-android";
@@ -56,6 +63,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        createNotificationChannel();
 
         if (Build.VERSION.SDK_INT >= 33) {
             requestPermissions(new String[] { "android.permission.POST_NOTIFICATIONS" }, NOTIFICATION_PERMISSION);
@@ -87,6 +95,8 @@ public class MainActivity extends Activity {
         settings.setUserAgentString(settings.getUserAgentString() + " RelayAndroid/1.0");
 
         CookieManager.getInstance().setAcceptCookie(true);
+
+        view.addJavascriptInterface(new NotifyBridge(), "AndroidNotify");
 
         view.setWebViewClient(new WebViewClient() {
             @Override
@@ -142,6 +152,43 @@ public class MainActivity extends Activity {
         });
     }
 
+    public class NotifyBridge {
+        @JavascriptInterface
+        public void notify(String title, String body) {
+            postNotification(title, body);
+        }
+    }
+
+    private void createNotificationChannel() {
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        NotificationChannel channel = new NotificationChannel(
+                CHANNEL_ID, "Chat messages", NotificationManager.IMPORTANCE_HIGH);
+        channel.setDescription("New messages from Relay Chat");
+        nm.createNotificationChannel(channel);
+    }
+
+    private void postNotification(String title, String body) {
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
+        String text = body == null ? "" : body;
+        Intent open = new Intent(this, MainActivity.class);
+        open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        PendingIntent pending = PendingIntent.getActivity(this, 0, open,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        Notification notification = new Notification.Builder(this, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(title == null || title.isEmpty() ? "Relay Chat" : title)
+                .setContentText(text)
+                .setStyle(new Notification.BigTextStyle().bigText(text))
+                .setContentIntent(pending)
+                .setAutoCancel(true)
+                .build();
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        nm.notify((int) (System.currentTimeMillis() & 0x7fffffff), notification);
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         if (requestCode == FILE_CHOOSER) {
@@ -172,6 +219,7 @@ public class MainActivity extends Activity {
         MenuItem update = menu.add(0, 3, 2, "Update app");
         update.setIcon(R.drawable.ic_update);
         update.setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM);
+        menu.add(0, 4, 3, "Notification settings");
         return true;
     }
 
@@ -187,6 +235,12 @@ public class MainActivity extends Activity {
         }
         if (item.getItemId() == 3) {
             checkForUpdates();
+            return true;
+        }
+        if (item.getItemId() == 4) {
+            Intent intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+            intent.putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+            startActivity(intent);
             return true;
         }
         return super.onOptionsItemSelected(item);

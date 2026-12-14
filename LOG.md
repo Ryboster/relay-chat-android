@@ -21,3 +21,7 @@
 - Bumped app to versionCode 2 / versionName 1.1 and published GitHub release
   v1.1 with relay-chat.apk as an asset.
 - Added a prominent AI-use disclaimer to the README and pushed it.
+- v1.2: added Android notifications for new messages while the app is in the
+  background (JS bridge `AndroidNotify`, notification channel, POST_NOTIFICATIONS)
+  and a "Notification settings" menu entry. Web client calls the bridge from the
+  WebSocket message handler when document.hidden.

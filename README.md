@@ -60,6 +60,14 @@ The menu also has **Reload**. Everything in the web UI works: chats, files,
 markdown, presence, editing, etc. File attachments use the Android document
 picker; downloaded files land in your Downloads folder.
 
+### Notifications
+
+New messages from other devices trigger an Android notification while the app
+is in the background. Android 13 asks for notification permission on first
+launch - if it was denied, use the ⋮ menu → **Notification settings** to enable
+it. No push service is used: notifications only arrive while the app process is
+alive and connected to the server on the same network.
+
 ## Build
 
 Requirements: JDK (with `javac`), Android SDK with `platforms;android-33` and
