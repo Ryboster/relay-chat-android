@@ -1,5 +1,31 @@
 # Relay Chat for Android
 
+> ## ⚠️ AI USE DISCLAIMER — READ THIS FIRST
+>
+> **This application was generated almost entirely by an AI coding agent**
+> (SubQ Savant running in the OpenCode agent harness), working from short
+> natural-language instructions. A human did not write, line-by-line review,
+> or formally test most of this code.
+>
+> **Consequences you must assume:**
+>
+> - The code **may contain bugs, security holes, crashes, data loss**, or
+>   behaviour that differs from what the comments and this README claim.
+> - The APK is **not** production software. It is a hobby/local-network tool.
+> - It has **not** been reviewed by a security professional. The chat server it
+>   talks to deliberately has **no authentication** and transfers files over
+>   plain HTTP; anyone on your network can read or post to it. Do not expose it
+>   to the internet as-is.
+> - The app requests the ability to install updates (`REQUEST_INSTALL_PACKAGES`)
+>   and downloads APKs from GitHub releases. Only install updates you trust.
+> - No warranty of any kind is provided. Use at your own risk. You are
+>   responsible for reviewing the code, testing it, and deciding whether it is
+>   fit for your purpose.
+>
+> **If you would not trust an unreviewed AI-generated app with your data, do
+> not install this one.** The source is small and public precisely so you can
+> read it before you run it.
+
 Android client for the Relay web chat (`../web-chat/`). It is a native WebView
 shell around the chat UI with Android integrations: file picker for uploads,
 DownloadManager for downloads, back-button navigation, and a configurable

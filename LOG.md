@@ -20,3 +20,4 @@
   installer (MediaStore Downloads + ACTION_VIEW, REQUEST_INSTALL_PACKAGES).
 - Bumped app to versionCode 2 / versionName 1.1 and published GitHub release
   v1.1 with relay-chat.apk as an asset.
+- Added a prominent AI-use disclaimer to the README and pushed it.
