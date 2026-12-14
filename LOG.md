@@ -13,3 +13,10 @@
   targetSdk 33). Verified with aapt2 badging and apksigner.
 - Not installed on a physical device (none connected); install with
   `adb install -r relay-chat.apk`.
+- Enabled git version control (repo: Ryboster/relay-chat-android) and pushed
+  the source to GitHub.
+- Added an in-app Update button (toolbar action): checks the latest GitHub
+  release, compares versions, downloads the APK and opens the system package
+  installer (MediaStore Downloads + ACTION_VIEW, REQUEST_INSTALL_PACKAGES).
+- Bumped app to versionCode 2 / versionName 1.1 and published GitHub release
+  v1.1 with relay-chat.apk as an asset.

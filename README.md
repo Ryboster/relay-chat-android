@@ -50,6 +50,24 @@ Output: `build/relay-chat.apk` (also copied to `relay-chat.apk`).
 The build uses the classic `aapt2 → javac → d8 → zipalign → apksigner`
 pipeline. `debug.keystore` is generated on the first build if missing.
 
+## Updates
+
+The app has an **Update** button in the top bar (download icon). It checks the
+latest GitHub release of
+[Ryboster/relay-chat-android](https://github.com/Ryboster/relay-chat-android),
+compares versions, downloads the new APK and hands it to the Android package
+installer. The first time, Android will ask you to allow "install unknown apps"
+for Relay Chat.
+
+To publish a new version: bump `versionCode`/`versionName` in
+`AndroidManifest.xml`, run `./build.sh`, then create a GitHub release tagged
+`vX.Y` with the APK attached.
+
+## Repository
+
+Source is versioned with git and hosted at
+https://github.com/Ryboster/relay-chat-android (see `git remote -v`).
+
 ## Project layout
 
 - `AndroidManifest.xml` - permissions, activity, cleartext HTTP enabled
