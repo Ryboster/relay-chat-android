@@ -25,3 +25,8 @@
   background (JS bridge `AndroidNotify`, notification channel, POST_NOTIFICATIONS)
   and a "Notification settings" menu entry. Web client calls the bridge from the
   WebSocket message handler when document.hidden.
+- v2.0 security: HTTPS-only (cleartext disabled, mixed content blocked),
+  certificate pinning with trust-on-first-use dialog, "Forget server
+  certificate" menu item, notification bridge restricted to the configured
+  server host, access-token login handled by the web UI (persisted until
+  invalidated).

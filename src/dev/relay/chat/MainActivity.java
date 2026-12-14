@@ -13,6 +13,8 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.net.Uri;
+import android.net.http.SslCertificate;
+import android.net.http.SslError;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
@@ -23,6 +25,7 @@ import android.view.Menu;
 import android.view.MenuItem;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.SslErrorHandler;
 import android.webkit.URLUtil;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -42,11 +45,14 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.security.MessageDigest;
+import java.security.cert.X509Certificate;
 
 public class MainActivity extends Activity {
     private static final String PREFS = "relay";
     private static final String KEY_URL = "server_url";
-    private static final String DEFAULT_URL = "http://192.168.1.166:35555";
+    private static final String KEY_CERT = "cert_sha256";
+    private static final String DEFAULT_URL = "https://192.168.1.166:35555";
     private static final int FILE_CHOOSER = 1001;
     private static final int NOTIFICATION_PERMISSION = 1002;
     private static final String CHANNEL_ID = "messages";
@@ -58,6 +64,7 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> fileCallback;
     private SharedPreferences prefs;
     private boolean updating = false;
+    private volatile String currentPageUrl = "";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -91,7 +98,7 @@ public class MainActivity extends Activity {
         settings.setAllowContentAccess(false);
         settings.setLoadWithOverviewMode(true);
         settings.setUseWideViewPort(true);
-        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setUserAgentString(settings.getUserAgentString() + " RelayAndroid/1.0");
 
         CookieManager.getInstance().setAcceptCookie(true);
@@ -99,6 +106,43 @@ public class MainActivity extends Activity {
         view.addJavascriptInterface(new NotifyBridge(), "AndroidNotify");
 
         view.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageStarted(WebView wv, String url, android.graphics.Bitmap favicon) {
+                currentPageUrl = url == null ? "" : url;
+            }
+
+            @Override
+            public void onReceivedSslError(WebView wv, SslErrorHandler handler, SslError error) {
+                String fingerprint = certFingerprint(error.getCertificate());
+                String pinned = prefs.getString(KEY_CERT, null);
+                if (fingerprint == null) {
+                    handler.cancel();
+                    return;
+                }
+                if (pinned != null && pinned.equalsIgnoreCase(fingerprint)) {
+                    handler.proceed();
+                    return;
+                }
+                if (pinned != null) {
+                    handler.cancel();
+                    Toast.makeText(MainActivity.this,
+                            "Server certificate changed - refusing to connect",
+                            Toast.LENGTH_LONG).show();
+                    return;
+                }
+                new AlertDialog.Builder(MainActivity.this)
+                        .setTitle("Untrusted certificate")
+                        .setMessage("This server uses a self-signed certificate. Trust it only if the fingerprint below matches the one printed by the server.\n\nSHA-256:\n"
+                                + formatFingerprint(fingerprint))
+                        .setPositiveButton("Trust", (d, w) -> {
+                            prefs.edit().putString(KEY_CERT, fingerprint).apply();
+                            handler.proceed();
+                        })
+                        .setNegativeButton("Cancel", (d, w) -> handler.cancel())
+                        .setCancelable(false)
+                        .show();
+            }
+
             @Override
             public boolean shouldOverrideUrlLoading(WebView wv, WebResourceRequest request) {
                 Uri uri = request.getUrl();
@@ -155,8 +199,32 @@ public class MainActivity extends Activity {
     public class NotifyBridge {
         @JavascriptInterface
         public void notify(String title, String body) {
+            try {
+                String pageHost = Uri.parse(currentPageUrl).getHost();
+                String serverHost = Uri.parse(prefs.getString(KEY_URL, DEFAULT_URL)).getHost();
+                if (pageHost == null || !pageHost.equals(serverHost)) return;
+            } catch (Exception e) {
+                return;
+            }
             postNotification(title, body);
         }
+    }
+
+    private static String certFingerprint(SslCertificate cert) {
+        try {
+            X509Certificate x509 = cert.getX509Certificate();
+            if (x509 == null) return null;
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(x509.getEncoded());
+            StringBuilder sb = new StringBuilder();
+            for (byte b : digest) sb.append(String.format("%02X", b));
+            return sb.toString();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static String formatFingerprint(String fingerprint) {
+        return fingerprint.replaceAll("(..)(?!$)", "$1:");
     }
 
     private void createNotificationChannel() {
@@ -220,6 +288,7 @@ public class MainActivity extends Activity {
         update.setIcon(R.drawable.ic_update);
         update.setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM);
         menu.add(0, 4, 3, "Notification settings");
+        menu.add(0, 5, 4, "Forget server certificate");
         return true;
     }
 
@@ -241,6 +310,11 @@ public class MainActivity extends Activity {
             Intent intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
             intent.putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
             startActivity(intent);
+            return true;
+        }
+        if (item.getItemId() == 5) {
+            prefs.edit().remove(KEY_CERT).apply();
+            Toast.makeText(this, "Saved certificate forgotten", Toast.LENGTH_SHORT).show();
             return true;
         }
         return super.onOptionsItemSelected(item);

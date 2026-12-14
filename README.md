@@ -53,8 +53,13 @@ may show a warning for an unknown developer - choose "Install anyway".
 
 1. Start the chat server on your computer: `cd ../web-chat && npm start`.
 2. Make sure the phone is on the same Wi-Fi network.
-3. Open the app. It defaults to `http://192.168.1.166:35555`.
-4. If the address changed, use the overflow menu (⋮) → **Change server**.
+3. Open the app. It defaults to `https://192.168.1.166:35555`.
+4. On first connection the app asks you to trust the server's self-signed
+   certificate - compare the SHA-256 fingerprint with the one printed by the
+   server. **Forget server certificate** in the ⋮ menu resets that decision.
+5. Enter the access token once (`cat data/token` on the server). It is stored on
+   the device until it is invalidated (lock icon clears it).
+6. If the address changed, use the ⋮ menu → **Change server**.
 
 The menu also has **Reload**. Everything in the web UI works: chats, files,
 markdown, presence, editing, etc. File attachments use the Android document
