@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Builds relay-chat.apk without Gradle, using the Android SDK build tools.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+if [ -n "${JAVA_HOME:-}" ]; then
+  export PATH="$JAVA_HOME/bin:$PATH"
+fi
+
+SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/tmp/opencode/android-sdk}}"
+BT="$SDK/build-tools/34.0.0"
+ANDROID_JAR="$SDK/platforms/android-33/android.jar"
+OUT=build
+
+if [ ! -f "$ANDROID_JAR" ]; then
+  echo "Android SDK not found at $SDK (need platforms;android-33 and build-tools;34.0.0)" >&2
+  exit 1
+fi
+
+rm -rf "$OUT"
+mkdir -p "$OUT/gen" "$OUT/classes" "$OUT/dex"
+
+"$BT/aapt2" compile --dir res -o "$OUT/res.zip"
+
+"$BT/aapt2" link \
+  -o "$OUT/base.apk" \
+  -I "$ANDROID_JAR" \
+  --manifest AndroidManifest.xml \
+  -R "$OUT/res.zip" \
+  --java "$OUT/gen" \
+  --auto-add-overlay
+
+javac -source 8 -target 8 -parameters -Xlint:-options \
+  -classpath "$ANDROID_JAR" \
+  -d "$OUT/classes" \
+  $(find src "$OUT/gen" -name '*.java')
+
+"$BT/d8" --lib "$ANDROID_JAR" --output "$OUT/dex" $(find "$OUT/classes" -name '*.class')
+
+cp "$OUT/base.apk" "$OUT/unaligned.apk"
+(cd "$OUT" && zip -q -j unaligned.apk dex/classes.dex)
+
+"$BT/zipalign" -f 4 "$OUT/unaligned.apk" "$OUT/aligned.apk"
+
+if [ ! -f debug.keystore ]; then
+  keytool -genkeypair -keystore debug.keystore -storepass android -keypass android \
+    -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+    -dname "CN=Android Debug,O=Android,C=US"
+fi
+
+"$BT/apksigner" sign \
+  --ks debug.keystore --ks-pass pass:android --key-pass pass:android \
+  --ks-key-alias androiddebugkey \
+  --out "$OUT/relay-chat.apk" "$OUT/aligned.apk"
+
+"$BT/apksigner" verify --print-certs "$OUT/relay-chat.apk" | head -3
+ls -lh "$OUT/relay-chat.apk"

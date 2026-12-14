@@ -1,0 +1,15 @@
+# Log
+
+## 2026-12-14
+- Created Android client project for the Relay web chat.
+- Installed Android SDK command-line tools, platform android-33 and
+  build-tools 34.0.0 under /tmp/opencode (build environment only).
+- Implemented WebView client (`MainActivity.java`): server URL persisted in
+  SharedPreferences (default http://192.168.1.166:35555), overflow menu with
+  Change server / Reload, file chooser for uploads, DownloadManager downloads,
+  back navigation, state restore, dark theme, cleartext HTTP.
+- Wrote Gradle-free build script (aapt2 → javac → d8 → zipalign → apksigner).
+- Built and signed `relay-chat.apk` (package dev.relay.chat, minSdk 29,
+  targetSdk 33). Verified with aapt2 badging and apksigner.
+- Not installed on a physical device (none connected); install with
+  `adb install -r relay-chat.apk`.

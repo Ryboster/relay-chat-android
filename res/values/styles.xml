@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="RelayTheme" parent="android:Theme.Material">
+        <item name="android:colorPrimary">#0D1014</item>
+        <item name="android:colorPrimaryDark">#0D1014</item>
+        <item name="android:colorAccent">#2DD4BF</item>
+        <item name="android:windowBackground">#0D1014</item>
+        <item name="android:statusBarColor">#0D1014</item>
+        <item name="android:navigationBarColor">#0D1014</item>
+        <item name="android:textColorPrimary">#E8EDF2</item>
+        <item name="android:colorEdgeEffect">#2DD4BF</item>
+    </style>
+</resources>
