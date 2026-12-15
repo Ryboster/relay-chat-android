@@ -33,7 +33,7 @@
 
 ## 2026-12-15
 - Moved the project from `~/agent-outputs/android-chat-client` to
-  `~/agent-outputs/web-chat/android-chat-client`; it is the Android client for
+  `~/agent-outputs/services/blazejowski/web-chat/android-chat-client`; it is the Android client for
   the web-chat server in the parent directory.
 - Updated README server paths for the new location (`cd .. && npm start`).
 

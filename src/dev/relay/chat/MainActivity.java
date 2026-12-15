@@ -3,24 +3,19 @@ package dev.relay.chat;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DownloadManager;
-import android.app.Notification;
-import android.app.NotificationChannel;
-import android.app.NotificationManager;
-import android.app.PendingIntent;
-import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
 import android.net.Uri;
 import android.net.http.SslCertificate;
 import android.net.http.SslError;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
-import android.provider.MediaStore;
 import android.provider.Settings;
 import android.text.InputType;
+import android.view.KeyEvent;
 import android.view.Menu;
 import android.view.MenuItem;
 import android.webkit.CookieManager;
@@ -29,63 +24,70 @@ import android.webkit.SslErrorHandler;
 import android.webkit.URLUtil;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.EditText;
+import android.widget.ProgressBar;
 import android.widget.Toast;
 
-import org.json.JSONArray;
-import org.json.JSONObject;
-
-import java.io.File;
-import java.io.FileInputStream;
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.security.MessageDigest;
 import java.security.cert.X509Certificate;
 
+/**
+ * WebView shell for the portal. The phone back button is owned here, not by
+ * the WebView: a subservice returns to the portal, and the portal backgrounds
+ * the app instead of destroying the session.
+ */
 public class MainActivity extends Activity {
     private static final String PREFS = "relay";
     private static final String KEY_URL = "server_url";
     private static final String KEY_CERT = "cert_sha256";
+    private static final String KEY_CACHE_CLEARED = "cache_cleared_for";
     private static final String DEFAULT_URL = "https://www.blazejowski.co.uk";
     private static final int FILE_CHOOSER = 1001;
-    private static final int NOTIFICATION_PERMISSION = 1002;
-    private static final String CHANNEL_ID = "messages";
+    private static final int MENU_SERVER = 1;
+    private static final int MENU_RELOAD = 2;
+    private static final int MENU_UPDATE = 3;
+    private static final int MENU_NOTIFICATIONS = 4;
+    private static final int MENU_FORGET_CERT = 5;
 
-    // Set to "owner/repo" once the GitHub repository exists.
-    private static final String GITHUB_REPO = "Ryboster/relay-chat-android";
+    private static final String MARK_IN_APP =
+            "document.documentElement.classList.add('in-app');";
 
     private WebView webView;
+    private ProgressBar progress;
     private ValueCallback<Uri[]> fileCallback;
     private SharedPreferences prefs;
-    private boolean updating = false;
-    private boolean returningToPortal = false;
-    private volatile String currentPageUrl = "";
+    private MessageNotifier notifier;
+    private AppUpdater updater;
+    private boolean certPromptOpen;
+    private boolean returningToPortal;
+    private volatile String currentUrl = "";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        createNotificationChannel();
+        notifier = new MessageNotifier(this);
+        updater = new AppUpdater(this);
+        setContentView(R.layout.activity_main);
 
         if (Build.VERSION.SDK_INT >= 33) {
-            requestPermissions(new String[] { "android.permission.POST_NOTIFICATIONS" }, NOTIFICATION_PERMISSION);
+            requestPermissions(new String[] { "android.permission.POST_NOTIFICATIONS" }, 1002);
         }
 
-        webView = new WebView(this);
+        webView = findViewById(R.id.web);
+        progress = findViewById(R.id.progress);
         configureWebView(webView);
-        setContentView(webView);
+        clearCacheAfterUpgrade();
 
-        String url = prefs.getString(KEY_URL, DEFAULT_URL);
         if (savedInstanceState != null) {
             webView.restoreState(savedInstanceState);
         } else {
-            webView.loadUrl(url);
+            webView.loadUrl(portalUrl());
         }
     }
 
@@ -93,150 +95,225 @@ public class MainActivity extends Activity {
         WebSettings settings = view.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
-        settings.setDatabaseEnabled(true);
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
+        settings.setJavaScriptCanOpenWindowsAutomatically(false);
+        settings.setSupportMultipleWindows(false);
         settings.setLoadWithOverviewMode(true);
         settings.setUseWideViewPort(true);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        settings.setUserAgentString(settings.getUserAgentString() + " RelayAndroid/1.0");
+        String version = "1";
+        try {
+            version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception ignored) {
+        }
+        settings.setUserAgentString(settings.getUserAgentString() + " RelayAndroid/" + version);
 
-        CookieManager.getInstance().setAcceptCookie(true);
-        CookieManager.getInstance().setAcceptThirdPartyCookies(view, true);
+        CookieManager cookies = CookieManager.getInstance();
+        cookies.setAcceptCookie(true);
+        cookies.setAcceptThirdPartyCookies(view, true);
 
-        view.addJavascriptInterface(new NotifyBridge(), "AndroidNotify");
-
-        view.setWebViewClient(new WebViewClient() {
-            @Override
-            public void onPageStarted(WebView wv, String url, android.graphics.Bitmap favicon) {
-                currentPageUrl = url == null ? "" : url;
-            }
-
-            @Override
-            public void onPageFinished(WebView wv, String url) {
-                currentPageUrl = url == null ? "" : url;
-                if (returningToPortal) {
-                    returningToPortal = false;
-                    wv.clearHistory();
-                }
-            }
-
-            @Override
-            public void onReceivedSslError(WebView wv, SslErrorHandler handler, SslError error) {
-                String fingerprint = certFingerprint(error.getCertificate());
-                String pinned = prefs.getString(KEY_CERT, null);
-                if (fingerprint == null) {
-                    handler.cancel();
-                    return;
-                }
-                if (pinned != null && pinned.equalsIgnoreCase(fingerprint)) {
-                    handler.proceed();
-                    return;
-                }
-                if (pinned != null) {
-                    handler.cancel();
-                    Toast.makeText(MainActivity.this,
-                            "Server certificate changed - refusing to connect",
-                            Toast.LENGTH_LONG).show();
-                    return;
-                }
-                new AlertDialog.Builder(MainActivity.this)
-                        .setTitle("Untrusted certificate")
-                        .setMessage("This server uses a self-signed certificate. Trust it only if the fingerprint below matches the one printed by the server.\n\nSHA-256:\n"
-                                + formatFingerprint(fingerprint))
-                        .setPositiveButton("Trust", (d, w) -> {
-                            prefs.edit().putString(KEY_CERT, fingerprint).apply();
-                            handler.proceed();
-                        })
-                        .setNegativeButton("Cancel", (d, w) -> handler.cancel())
-                        .setCancelable(false)
-                        .show();
-            }
-
-            @Override
-            public boolean shouldOverrideUrlLoading(WebView wv, WebResourceRequest request) {
-                Uri uri = request.getUrl();
-                String scheme = uri.getScheme();
-                String host = uri.getHost();
-                boolean web = "http".equals(scheme) || "https".equals(scheme);
-                if (web && isInternalHost(host)) return false;
-                try {
-                    startActivity(new Intent(Intent.ACTION_VIEW, uri));
-                } catch (Exception ignored) {
-                }
-                return true;
-            }
-        });
-
-        view.setWebChromeClient(new WebChromeClient() {
-            @Override
-            public boolean onShowFileChooser(WebView wv, ValueCallback<Uri[]> callback, FileChooserParams params) {
-                if (fileCallback != null) fileCallback.onReceiveValue(null);
-                fileCallback = callback;
-                Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
-                intent.addCategory(Intent.CATEGORY_OPENABLE);
-                intent.setType("*/*");
-                intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-                try {
-                    startActivityForResult(Intent.createChooser(intent, "Select files"), FILE_CHOOSER);
-                    return true;
-                } catch (Exception e) {
-                    fileCallback = null;
-                    return false;
-                }
-            }
-        });
-
-        view.setDownloadListener((url, userAgent, contentDisposition, mimeType, contentLength) -> {
-            try {
-                String fileName = URLUtil.guessFileName(url, contentDisposition, mimeType);
-                DownloadManager.Request request = new DownloadManager.Request(Uri.parse(url));
-                request.setMimeType(mimeType);
-                request.addRequestHeader("User-Agent", userAgent);
-                request.setTitle(fileName);
-                request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-                request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName);
-                DownloadManager dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
-                dm.enqueue(request);
-                Toast.makeText(this, "Downloading " + fileName, Toast.LENGTH_SHORT).show();
-            } catch (Exception e) {
-                Toast.makeText(this, "Download failed", Toast.LENGTH_SHORT).show();
-            }
-        });
+        view.addJavascriptInterface(new Bridge(), "AndroidNotify");
+        view.setWebViewClient(new ShellClient());
+        view.setWebChromeClient(new ShellChrome());
+        view.setDownloadListener(this::download);
     }
 
-    public class NotifyBridge {
-        @JavascriptInterface
-        public void notify(String title, String body) {
-            try {
-                String pageHost = Uri.parse(currentPageUrl).getHost();
-                if (!isInternalHost(pageHost)) return;
-            } catch (Exception e) {
-                return;
-            }
-            postNotification(title, body);
+    /** Stale WebView caches were serving a login script that no longer exists. */
+    private void clearCacheAfterUpgrade() {
+        int code = 0;
+        try {
+            code = getPackageManager().getPackageInfo(getPackageName(), 0).versionCode;
+        } catch (Exception ignored) {
         }
+        if (prefs.getInt(KEY_CACHE_CLEARED, 0) == code) return;
+        webView.clearCache(true);
+        prefs.edit().putInt(KEY_CACHE_CLEARED, code).apply();
+    }
+
+    private String portalUrl() {
+        return prefs.getString(KEY_URL, DEFAULT_URL);
     }
 
     private String portalHost() {
-        return Uri.parse(prefs.getString(KEY_URL, DEFAULT_URL)).getHost();
+        return Uri.parse(portalUrl()).getHost();
     }
 
-    private String rootDomain() {
-        String host = portalHost();
-        if (host == null) return null;
-        return host.startsWith("www.") ? host.substring(4) : host;
+    private boolean isPortalPage(String url) {
+        String host = Uri.parse(url == null ? "" : url).getHost();
+        String portal = portalHost();
+        return host != null && portal != null && host.equalsIgnoreCase(portal);
     }
 
     private boolean isInternalHost(String host) {
         if (host == null) return false;
-        String root = rootDomain();
-        if (root == null) return false;
-        return host.equals(root) || host.endsWith("." + root) || host.equals(portalHost());
+        String portal = portalHost();
+        if (portal == null) return false;
+        String root = portal.startsWith("www.") ? portal.substring(4) : portal;
+        return host.equalsIgnoreCase(root)
+                || host.toLowerCase().endsWith("." + root.toLowerCase())
+                || host.equalsIgnoreCase(portal);
     }
 
-    private static String certFingerprint(SslCertificate cert) {
+    /**
+     * Back is navigation, not "exit". A subservice returns to the portal in
+     * one press. On the portal the activity is backgrounded so the session
+     * survives.
+     */
+    private boolean handleBack() {
+        if (webView == null) return false;
+        if (!isPortalPage(currentUrl)) {
+            returningToPortal = true;
+            webView.loadUrl(portalUrl());
+            return true;
+        }
+        moveTaskToBack(true);
+        return true;
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (!handleBack()) super.onBackPressed();
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getKeyCode() == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_UP) {
+            handleBack();
+            return true;
+        }
+        if (event.getKeyCode() == KeyEvent.KEYCODE_BACK) return true;
+        return super.dispatchKeyEvent(event);
+    }
+
+    private void download(String url, String userAgent, String disposition, String mime, long length) {
+        try {
+            String name = URLUtil.guessFileName(url, disposition, mime);
+            DownloadManager.Request request = new DownloadManager.Request(Uri.parse(url));
+            request.setMimeType(mime);
+            request.addRequestHeader("User-Agent", userAgent);
+            String cookie = CookieManager.getInstance().getCookie(url);
+            if (cookie != null) request.addRequestHeader("Cookie", cookie);
+            request.setTitle(name);
+            request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+            request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name);
+            ((DownloadManager) getSystemService(DOWNLOAD_SERVICE)).enqueue(request);
+            Toast.makeText(this, "Downloading " + name, Toast.LENGTH_SHORT).show();
+        } catch (Exception e) {
+            Toast.makeText(this, "Download failed", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private final class ShellClient extends WebViewClient {
+        @Override
+        public void onPageStarted(WebView view, String url, Bitmap favicon) {
+            currentUrl = url == null ? "" : url;
+            progress.setVisibility(ProgressBar.VISIBLE);
+        }
+
+        @Override
+        public void onPageFinished(WebView view, String url) {
+            currentUrl = url == null ? "" : url;
+            progress.setVisibility(ProgressBar.GONE);
+            view.evaluateJavascript(MARK_IN_APP, null);
+            if (returningToPortal && isPortalPage(url)) {
+                returningToPortal = false;
+                view.clearHistory();
+            }
+        }
+
+        @Override
+        public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+            if (request.isForMainFrame()) {
+                Toast.makeText(MainActivity.this, "Cannot reach the server", Toast.LENGTH_LONG).show();
+            }
+        }
+
+        @Override
+        public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            Uri uri = request.getUrl();
+            String scheme = uri.getScheme();
+            boolean web = "http".equals(scheme) || "https".equals(scheme);
+            if (web && isInternalHost(uri.getHost())) return false;
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, uri));
+            } catch (Exception ignored) {
+            }
+            return true;
+        }
+
+        @Override
+        public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
+            String fingerprint = fingerprint(error.getCertificate());
+            if (fingerprint == null) {
+                handler.cancel();
+                return;
+            }
+            String pinned = prefs.getString(KEY_CERT, null);
+            if (fingerprint.equalsIgnoreCase(pinned)) {
+                handler.proceed();
+                return;
+            }
+            if (pinned != null) {
+                handler.cancel();
+                Toast.makeText(MainActivity.this, "Server certificate changed", Toast.LENGTH_LONG).show();
+                return;
+            }
+            if (certPromptOpen) {
+                handler.cancel();
+                return;
+            }
+            certPromptOpen = true;
+            new AlertDialog.Builder(MainActivity.this)
+                    .setTitle("Untrusted certificate")
+                    .setMessage("Trust this server only if the fingerprint matches the one it prints.\n\nSHA-256:\n"
+                            + fingerprint.replaceAll("(..)(?!$)", "$1:"))
+                    .setPositiveButton("Trust", (d, w) -> {
+                        prefs.edit().putString(KEY_CERT, fingerprint).apply();
+                        handler.proceed();
+                    })
+                    .setNegativeButton("Cancel", (d, w) -> handler.cancel())
+                    .setOnDismissListener(d -> certPromptOpen = false)
+                    .setCancelable(false)
+                    .show();
+        }
+    }
+
+    private final class ShellChrome extends WebChromeClient {
+        @Override
+        public void onProgressChanged(WebView view, int newProgress) {
+            progress.setProgress(newProgress);
+            progress.setVisibility(newProgress >= 100 ? ProgressBar.GONE : ProgressBar.VISIBLE);
+        }
+
+        @Override
+        public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+            if (fileCallback != null) fileCallback.onReceiveValue(null);
+            fileCallback = callback;
+            Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("*/*");
+            intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            try {
+                startActivityForResult(Intent.createChooser(intent, "Select files"), FILE_CHOOSER);
+                return true;
+            } catch (Exception e) {
+                fileCallback = null;
+                return false;
+            }
+        }
+    }
+
+    public final class Bridge {
+        @JavascriptInterface
+        public void notify(String title, String body) {
+            if (!isInternalHost(Uri.parse(currentUrl).getHost())) return;
+            notifier.post(title, body);
+        }
+    }
+
+    private static String fingerprint(SslCertificate cert) {
         try {
             X509Certificate x509 = cert.getX509Certificate();
             if (x509 == null) return null;
@@ -249,285 +326,89 @@ public class MainActivity extends Activity {
         }
     }
 
-    private static String formatFingerprint(String fingerprint) {
-        return fingerprint.replaceAll("(..)(?!$)", "$1:");
-    }
-
-    private void createNotificationChannel() {
-        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-        NotificationChannel channel = new NotificationChannel(
-                CHANNEL_ID, "Chat messages", NotificationManager.IMPORTANCE_HIGH);
-        channel.setDescription("New messages from Relay Chat");
-        nm.createNotificationChannel(channel);
-    }
-
-    private void postNotification(String title, String body) {
-        if (Build.VERSION.SDK_INT >= 33
-                && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
-            return;
-        }
-        String text = body == null ? "" : body;
-        Intent open = new Intent(this, MainActivity.class);
-        open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        PendingIntent pending = PendingIntent.getActivity(this, 0, open,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        Notification notification = new Notification.Builder(this, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle(title == null || title.isEmpty() ? "Relay Chat" : title)
-                .setContentText(text)
-                .setStyle(new Notification.BigTextStyle().bigText(text))
-                .setContentIntent(pending)
-                .setAutoCancel(true)
-                .build();
-        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-        nm.notify((int) (System.currentTimeMillis() & 0x7fffffff), notification);
-    }
-
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        if (requestCode == FILE_CHOOSER) {
-            if (fileCallback == null) return;
-            Uri[] results = null;
-            if (resultCode == RESULT_OK) {
-                if (data != null && data.getClipData() != null) {
-                    int count = data.getClipData().getItemCount();
-                    results = new Uri[count];
-                    for (int i = 0; i < count; i++) {
-                        results[i] = data.getClipData().getItemAt(i).getUri();
-                    }
-                } else if (data != null && data.getData() != null) {
-                    results = new Uri[] { data.getData() };
-                }
-            }
-            fileCallback.onReceiveValue(results);
-            fileCallback = null;
+        if (requestCode != FILE_CHOOSER) {
+            super.onActivityResult(requestCode, resultCode, data);
             return;
         }
-        super.onActivityResult(requestCode, resultCode, data);
+        if (fileCallback == null) return;
+        Uri[] results = null;
+        if (resultCode == RESULT_OK && data != null) {
+            if (data.getClipData() != null) {
+                int count = data.getClipData().getItemCount();
+                results = new Uri[count];
+                for (int i = 0; i < count; i++) results[i] = data.getClipData().getItemAt(i).getUri();
+            } else if (data.getData() != null) {
+                results = new Uri[] { data.getData() };
+            }
+        }
+        fileCallback.onReceiveValue(results);
+        fileCallback = null;
     }
 
     @Override
     public boolean onCreateOptionsMenu(Menu menu) {
-        menu.add(0, 1, 0, "Change server");
-        menu.add(0, 2, 1, "Reload");
-        MenuItem update = menu.add(0, 3, 2, "Update app");
+        menu.add(0, MENU_SERVER, 0, "Change server");
+        menu.add(0, MENU_RELOAD, 1, "Reload");
+        MenuItem update = menu.add(0, MENU_UPDATE, 2, "Update app");
         update.setIcon(R.drawable.ic_update);
         update.setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM);
-        menu.add(0, 4, 3, "Notification settings");
-        menu.add(0, 5, 4, "Forget server certificate");
+        menu.add(0, MENU_NOTIFICATIONS, 3, "Notification settings");
+        menu.add(0, MENU_FORGET_CERT, 4, "Forget server certificate");
         return true;
     }
 
     @Override
     public boolean onOptionsItemSelected(MenuItem item) {
-        if (item.getItemId() == 1) {
-            showServerDialog();
-            return true;
-        }
-        if (item.getItemId() == 2) {
-            if (webView != null) webView.reload();
-            return true;
-        }
-        if (item.getItemId() == 3) {
-            checkForUpdates();
-            return true;
-        }
-        if (item.getItemId() == 4) {
-            Intent intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
-            intent.putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
-            startActivity(intent);
-            return true;
-        }
-        if (item.getItemId() == 5) {
-            prefs.edit().remove(KEY_CERT).apply();
-            Toast.makeText(this, "Saved certificate forgotten", Toast.LENGTH_SHORT).show();
-            return true;
-        }
-        return super.onOptionsItemSelected(item);
-    }
-
-    private void checkForUpdates() {
-        if (updating) return;
-        if (GITHUB_REPO.startsWith("OWNER")) {
-            Toast.makeText(this, "Update source not configured", Toast.LENGTH_LONG).show();
-            return;
-        }
-        updating = true;
-        Toast.makeText(this, "Checking for updates…", Toast.LENGTH_SHORT).show();
-        new Thread(() -> {
-            try {
-                String body = httpGet("https://api.github.com/repos/" + GITHUB_REPO + "/releases/latest");
-                JSONObject release = new JSONObject(body);
-                String latest = release.optString("tag_name", "").replaceAll("^[vV]", "");
-                String current = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-
-                JSONArray assets = release.optJSONArray("assets");
-                String apkUrl = null;
-                for (int i = 0; assets != null && i < assets.length(); i++) {
-                    JSONObject asset = assets.getJSONObject(i);
-                    if (asset.optString("name", "").endsWith(".apk")) {
-                        apkUrl = asset.optString("browser_download_url");
-                        break;
-                    }
-                }
-                if (apkUrl == null) throw new Exception("No APK in the latest release");
-
-                if (compareVersions(latest, current) <= 0) {
-                    runOnUiThread(() -> {
-                        updating = false;
-                        Toast.makeText(this, "Already up to date (v" + current + ")", Toast.LENGTH_SHORT).show();
-                    });
-                    return;
-                }
-
-                File apk = new File(getCacheDir(), "relay-update.apk");
-                httpDownload(apkUrl, apk);
-                runOnUiThread(() -> {
-                    updating = false;
-                    installApk(apk, latest);
-                });
-            } catch (Exception e) {
-                runOnUiThread(() -> {
-                    updating = false;
-                    Toast.makeText(this, "Update failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
-                });
-            }
-        }).start();
-    }
-
-    private static int compareVersions(String a, String b) {
-        String[] pa = (a == null ? "0" : a).split("\\.");
-        String[] pb = (b == null ? "0" : b).split("\\.");
-        int n = Math.max(pa.length, pb.length);
-        for (int i = 0; i < n; i++) {
-            int va = i < pa.length ? parseIntSafe(pa[i]) : 0;
-            int vb = i < pb.length ? parseIntSafe(pb[i]) : 0;
-            if (va != vb) return va - vb;
-        }
-        return 0;
-    }
-
-    private static int parseIntSafe(String s) {
-        try {
-            return Integer.parseInt(s.replaceAll("[^0-9].*$", ""));
-        } catch (Exception e) {
-            return 0;
-        }
-    }
-
-    private static String httpGet(String address) throws Exception {
-        HttpURLConnection conn = (HttpURLConnection) new URL(address).openConnection();
-        conn.setRequestProperty("User-Agent", "RelayChat-Android");
-        conn.setRequestProperty("Accept", "application/vnd.github+json");
-        conn.setConnectTimeout(15000);
-        conn.setReadTimeout(15000);
-        try (InputStream in = conn.getInputStream()) {
-            return readAll(in);
-        } finally {
-            conn.disconnect();
-        }
-    }
-
-    private static void httpDownload(String address, File target) throws Exception {
-        HttpURLConnection conn = (HttpURLConnection) new URL(address).openConnection();
-        conn.setRequestProperty("User-Agent", "RelayChat-Android");
-        conn.setInstanceFollowRedirects(true);
-        conn.setConnectTimeout(15000);
-        conn.setReadTimeout(30000);
-        try (InputStream in = conn.getInputStream(); OutputStream out = new java.io.FileOutputStream(target)) {
-            byte[] buf = new byte[8192];
-            int n;
-            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-        } finally {
-            conn.disconnect();
-        }
-    }
-
-    private static String readAll(InputStream in) throws Exception {
-        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
-        byte[] buf = new byte[8192];
-        int n;
-        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-        return out.toString("UTF-8");
-    }
-
-    private void installApk(File apk, String version) {
-        if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
-            Toast.makeText(this, "Allow installs for Relay Chat, then tap Update again", Toast.LENGTH_LONG).show();
-            startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:" + getPackageName())));
-            return;
-        }
-        try {
-            ContentValues values = new ContentValues();
-            values.put(MediaStore.MediaColumns.DISPLAY_NAME, "relay-chat-" + version + ".apk");
-            values.put(MediaStore.MediaColumns.MIME_TYPE, "application/vnd.android.package-archive");
-            values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
-            Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
-            if (uri == null) throw new Exception("Could not create download entry");
-            try (OutputStream out = getContentResolver().openOutputStream(uri);
-                 InputStream in = new FileInputStream(apk)) {
-                byte[] buf = new byte[8192];
-                int n;
-                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-            }
-            Intent intent = new Intent(Intent.ACTION_VIEW);
-            intent.setDataAndType(uri, "application/vnd.android.package-archive");
-            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(intent);
-        } catch (Exception e) {
-            Toast.makeText(this, "Install failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        switch (item.getItemId()) {
+            case MENU_SERVER:
+                showServerDialog();
+                return true;
+            case MENU_RELOAD:
+                webView.reload();
+                return true;
+            case MENU_UPDATE:
+                updater.check();
+                return true;
+            case MENU_NOTIFICATIONS:
+                Intent intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+                intent.putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+                startActivity(intent);
+                return true;
+            case MENU_FORGET_CERT:
+                prefs.edit().remove(KEY_CERT).apply();
+                Toast.makeText(this, "Saved certificate forgotten", Toast.LENGTH_SHORT).show();
+                return true;
+            default:
+                return super.onOptionsItemSelected(item);
         }
     }
 
     private void showServerDialog() {
-        final EditText input = new EditText(this);
+        EditText input = new EditText(this);
         input.setInputType(InputType.TYPE_TEXT_VARIATION_URI);
-        input.setText(prefs.getString(KEY_URL, DEFAULT_URL));
+        input.setText(portalUrl());
         input.setSelection(input.getText().length());
-
         new AlertDialog.Builder(this)
-            .setTitle("Server address")
-            .setMessage("URL of your Relay server")
-            .setView(input)
-            .setPositiveButton("Connect", (dialog, which) -> {
-                String url = input.getText().toString().trim();
-                if (url.isEmpty()) return;
-                if (!url.startsWith("http://") && !url.startsWith("https://")) url = "http://" + url;
-                prefs.edit().putString(KEY_URL, url).apply();
-                webView.loadUrl(url);
-            })
-            .setNegativeButton("Cancel", null)
-            .show();
+                .setTitle("Server address")
+                .setView(input)
+                .setPositiveButton("Connect", (d, w) -> {
+                    String url = input.getText().toString().trim();
+                    if (url.isEmpty()) return;
+                    if (!url.startsWith("http://") && !url.startsWith("https://")) url = "https://" + url;
+                    prefs.edit().putString(KEY_URL, url).apply();
+                    returningToPortal = true;
+                    webView.loadUrl(url);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     @Override
     protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
         if (webView != null) webView.saveState(outState);
-    }
-
-    @Override
-    public void onBackPressed() {
-        if (webView == null) {
-            super.onBackPressed();
-            return;
-        }
-        String portal = prefs.getString(KEY_URL, DEFAULT_URL);
-        String currentHost = Uri.parse(currentPageUrl).getHost();
-        String portalHost = Uri.parse(portal).getHost();
-        boolean onPortal = currentHost != null && currentHost.equals(portalHost);
-        if (!onPortal) {
-            // From any subservice the phone back button returns to the portal.
-            returningToPortal = true;
-            webView.loadUrl(portal);
-            return;
-        }
-        if (webView.canGoBack()) {
-            webView.goBack();
-        } else {
-            super.onBackPressed();
-        }
     }
 
     @Override
@@ -538,6 +419,10 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (fileCallback != null) {
+            fileCallback.onReceiveValue(null);
+            fileCallback = null;
+        }
         if (webView != null) webView.destroy();
         super.onDestroy();
     }
