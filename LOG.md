@@ -41,3 +41,6 @@
 - Default server URL changed from `https://192.168.1.166:35555` to
   `https://www.blazejowski.co.uk` (the web-chat server's canonical host).
 - README updated; APK rebuilt with the new default.
+
+## 2026-12-15 (v2.1)
+- Bumped to versionCode 5 / versionName 2.1 and rebuilt the APK.
