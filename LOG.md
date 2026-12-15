@@ -127,3 +127,9 @@
   requires one for reliable background work; message alerts stay on messages_v2.
 - SettingsActivity: poll interval 3s–2m; menu entry Settings.
 - versionCode 20 / versionName 2.16.
+
+## 2026-12-15 (v2.17 no static notifications)
+- Removed foreground service and all ongoing/status notifications.
+- Poller is a plain background service + AlarmManager backup.
+- Only Chat messages channel alerts remain.
+- versionCode 21 / versionName 2.17.
