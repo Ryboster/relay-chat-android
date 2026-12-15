@@ -56,6 +56,10 @@ public class MainActivity extends Activity {
 
     private static final String MARK_IN_APP =
             "document.documentElement.classList.add('in-app');";
+    private static final String JS_BG_TRUE =
+            "window.__relayAndroidBg=true;try{document.dispatchEvent(new Event('visibilitychange'));}catch(e){}";
+    private static final String JS_BG_FALSE =
+            "window.__relayAndroidBg=false;try{document.dispatchEvent(new Event('visibilitychange'));}catch(e){}";
 
     private WebView webView;
     private ProgressBar progress;
@@ -67,6 +71,8 @@ public class MainActivity extends Activity {
     private boolean certPromptOpen;
     private boolean returningToPortal;
     private volatile String currentUrl = "";
+    private volatile boolean appInBackground;
+    private volatile String lastInternalHost = "";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -219,7 +225,12 @@ public class MainActivity extends Activity {
         public void onPageFinished(WebView view, String url) {
             currentUrl = url == null ? "" : url;
             progress.setVisibility(ProgressBar.GONE);
+            String host = Uri.parse(currentUrl).getHost();
+            if (isInternalHost(host)) lastInternalHost = host;
             view.evaluateJavascript(MARK_IN_APP, null);
+            // Re-apply background flag after navigation (page load resets JS globals
+            // only on full document loads; still safe to set every finish).
+            view.evaluateJavascript(appInBackground ? JS_BG_TRUE : JS_BG_FALSE, null);
             if (chatFold != null) chatFold.onPageFinished(url);
             if (returningToPortal && isPortalPage(url)) {
                 returningToPortal = false;
@@ -312,8 +323,16 @@ public class MainActivity extends Activity {
     public final class Bridge {
         @JavascriptInterface
         public void notify(String title, String body) {
-            if (!isInternalHost(Uri.parse(currentUrl).getHost())) return;
-            notifier.post(title, body);
+            String host = Uri.parse(currentUrl == null ? "" : currentUrl).getHost();
+            if (!isInternalHost(host) && !isInternalHost(lastInternalHost)) return;
+            // JavascriptInterface runs on a binder thread; post to main for NM.
+            runOnUiThread(() -> notifier.post(title, body));
+        }
+
+        /** Native shell reports true while the Activity is paused/stopped. */
+        @JavascriptInterface
+        public boolean isBackground() {
+            return appInBackground;
         }
     }
 
@@ -417,8 +436,33 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        appInBackground = true;
         CookieManager.getInstance().flush();
+        // Keep WebView timers/network alive so the chat WebSocket can still
+        // deliver messages and call AndroidNotify while the app is backgrounded.
+        if (webView != null) {
+            webView.resumeTimers();
+            webView.evaluateJavascript(JS_BG_TRUE, null);
+        }
         super.onPause();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        appInBackground = false;
+        if (webView != null) {
+            webView.resumeTimers();
+            webView.onResume();
+            webView.evaluateJavascript(JS_BG_FALSE, null);
+        }
+    }
+
+    @Override
+    protected void onStop() {
+        appInBackground = true;
+        if (webView != null) webView.evaluateJavascript(JS_BG_TRUE, null);
+        super.onStop();
     }
 
     @Override
