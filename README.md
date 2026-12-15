@@ -29,7 +29,7 @@
 Android client for the Relay web chat server in the parent directory (`../`).
 It is a native WebView
 shell around the chat UI with Android integrations: file picker for uploads,
-DownloadManager for downloads, back-button and on-screen navigation, and a configurable
+DownloadManager for downloads, back-button navigation, and a configurable
 server address.
 
 Built and tested against **Android 13 (API 33)**, targeting the Samsung Galaxy
@@ -55,18 +55,15 @@ may show a warning for an unknown developer - choose "Install anyway".
 1. Start the server on your computer: `cd .. && npm start`.
 2. Make sure the phone is on the same Wi-Fi network.
 3. Open the app. It starts at the portal (`https://www.blazejowski.co.uk`).
-4. Log in once with the access token from `data/token`.
+4. Log in once with the access token from `data/token`. The portal's tiled
+   service list is the only navigation in the app.
 5. Tapping a tile opens that subservice inside the same app view. Links
    within the portal domain stay in the app; external links open the
    browser. There are no per-service tabs or separate logins.
-6. Use the bottom bar for navigation: **Back**, **Forward**, **Portal**
-   (returns to the start page) and **Reload**. The web UI's own
-   URL-opening navigation buttons are hidden inside the app; they remain
-   on the server/browser version.
-7. On first connection to a self-signed host the app asks you to trust the
+6. On first connection to a self-signed host the app asks you to trust the
    certificate - compare the SHA-256 fingerprint with the one printed by the
    server. **Forget server certificate** in the ⋮ menu resets that decision.
-8. If the address changed, use the ⋮ menu → **Change server**.
+7. If the address changed, use the ⋮ menu → **Change server**.
 
 The menu also has **Reload**. Everything in the web UI works: chats, files,
 markdown, presence, editing, etc. File attachments use the Android document
