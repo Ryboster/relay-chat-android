@@ -52,7 +52,7 @@ public class MainActivity extends Activity {
     private static final String PREFS = "relay";
     private static final String KEY_URL = "server_url";
     private static final String KEY_CERT = "cert_sha256";
-    private static final String DEFAULT_URL = "https://192.168.1.166:35555";
+    private static final String DEFAULT_URL = "https://www.blazejowski.co.uk";
     private static final int FILE_CHOOSER = 1001;
     private static final int NOTIFICATION_PERMISSION = 1002;
     private static final String CHANNEL_ID = "messages";

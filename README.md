@@ -26,7 +26,8 @@
 > not install this one.** The source is small and public precisely so you can
 > read it before you run it.
 
-Android client for the Relay web chat (`../web-chat/`). It is a native WebView
+Android client for the Relay web chat server in the parent directory (`../`).
+It is a native WebView
 shell around the chat UI with Android integrations: file picker for uploads,
 DownloadManager for downloads, back-button navigation, and a configurable
 server address.
@@ -51,9 +52,9 @@ may show a warning for an unknown developer - choose "Install anyway".
 
 ## Use
 
-1. Start the chat server on your computer: `cd ../web-chat && npm start`.
+1. Start the chat server on your computer: `cd .. && npm start`.
 2. Make sure the phone is on the same Wi-Fi network.
-3. Open the app. It defaults to `https://192.168.1.166:35555`.
+3. Open the app. It defaults to `https://www.blazejowski.co.uk`.
 4. On first connection the app asks you to trust the server's self-signed
    certificate - compare the SHA-256 fingerprint with the one printed by the
    server. **Forget server certificate** in the ⋮ menu resets that decision.

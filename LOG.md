@@ -30,3 +30,14 @@
   certificate" menu item, notification bridge restricted to the configured
   server host, access-token login handled by the web UI (persisted until
   invalidated).
+
+## 2026-12-15
+- Moved the project from `~/agent-outputs/android-chat-client` to
+  `~/agent-outputs/web-chat/android-chat-client`; it is the Android client for
+  the web-chat server in the parent directory.
+- Updated README server paths for the new location (`cd .. && npm start`).
+
+## 2026-12-15 (public hostname)
+- Default server URL changed from `https://192.168.1.166:35555` to
+  `https://www.blazejowski.co.uk` (the web-chat server's canonical host).
+- README updated; APK rebuilt with the new default.
