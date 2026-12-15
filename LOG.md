@@ -81,3 +81,9 @@
 ## 2026-12-15
 
 - v2.9: version bump and release of the current client. versionCode 13.
+
+## 2026-12-15
+
+- v2.10: swipe right opens the Relay chat list, swipe right again closes it.
+  A thin handle on the left does the same. Picking a chat opens it.
+  versionCode 14.

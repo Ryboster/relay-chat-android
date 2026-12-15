@@ -59,6 +59,7 @@ public class MainActivity extends Activity {
 
     private WebView webView;
     private ProgressBar progress;
+    private ChatFold chatFold;
     private ValueCallback<Uri[]> fileCallback;
     private SharedPreferences prefs;
     private MessageNotifier notifier;
@@ -82,6 +83,7 @@ public class MainActivity extends Activity {
         webView = findViewById(R.id.web);
         progress = findViewById(R.id.progress);
         configureWebView(webView);
+        chatFold = new ChatFold(this, webView);
         clearCacheAfterUpgrade();
 
         if (savedInstanceState != null) {
@@ -163,6 +165,7 @@ public class MainActivity extends Activity {
      */
     private boolean handleBack() {
         if (webView == null) return false;
+        if (chatFold != null && chatFold.consumeBack()) return true;
         if (!isPortalPage(currentUrl)) {
             returningToPortal = true;
             webView.loadUrl(portalUrl());
@@ -217,6 +220,7 @@ public class MainActivity extends Activity {
             currentUrl = url == null ? "" : url;
             progress.setVisibility(ProgressBar.GONE);
             view.evaluateJavascript(MARK_IN_APP, null);
+            if (chatFold != null) chatFold.onPageFinished(url);
             if (returningToPortal && isPortalPage(url)) {
                 returningToPortal = false;
                 view.clearHistory();
