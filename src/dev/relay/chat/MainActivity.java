@@ -64,6 +64,7 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> fileCallback;
     private SharedPreferences prefs;
     private boolean updating = false;
+    private boolean returningToPortal = false;
     private volatile String currentPageUrl = "";
 
     @Override
@@ -110,6 +111,15 @@ public class MainActivity extends Activity {
             @Override
             public void onPageStarted(WebView wv, String url, android.graphics.Bitmap favicon) {
                 currentPageUrl = url == null ? "" : url;
+            }
+
+            @Override
+            public void onPageFinished(WebView wv, String url) {
+                currentPageUrl = url == null ? "" : url;
+                if (returningToPortal) {
+                    returningToPortal = false;
+                    wv.clearHistory();
+                }
             }
 
             @Override
@@ -499,7 +509,21 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (webView != null && webView.canGoBack()) {
+        if (webView == null) {
+            super.onBackPressed();
+            return;
+        }
+        String portal = prefs.getString(KEY_URL, DEFAULT_URL);
+        String currentHost = Uri.parse(currentPageUrl).getHost();
+        String portalHost = Uri.parse(portal).getHost();
+        boolean onPortal = currentHost != null && currentHost.equals(portalHost);
+        if (!onPortal) {
+            // From any subservice the phone back button returns to the portal.
+            returningToPortal = true;
+            webView.loadUrl(portal);
+            return;
+        }
+        if (webView.canGoBack()) {
             webView.goBack();
         } else {
             super.onBackPressed();
