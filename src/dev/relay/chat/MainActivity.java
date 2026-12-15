@@ -70,6 +70,7 @@ public class MainActivity extends Activity {
 
     private WebView[] webViews;
     private String[] serviceUrls;
+    private boolean[] serviceLoaded;
     private int activeTab = 0;
     private LinearLayout tabBar;
     private ValueCallback<Uri[]> fileCallback;
@@ -90,16 +91,23 @@ public class MainActivity extends Activity {
 
         serviceUrls = buildServiceUrls(prefs.getString(KEY_URL, DEFAULT_URL));
         buildUi();
+        serviceLoaded = new boolean[webViews.length];
 
         if (savedInstanceState != null) {
             activeTab = savedInstanceState.getInt("activeTab", 0);
+            boolean[] loaded = savedInstanceState.getBooleanArray("loaded");
+            if (loaded != null && loaded.length == serviceLoaded.length) serviceLoaded = loaded;
             for (int i = 0; i < webViews.length; i++) {
                 Bundle state = savedInstanceState.getBundle("web" + i);
-                if (state != null && webViews[i].restoreState(state) != null) continue;
-                webViews[i].loadUrl(serviceUrls[i]);
+                if (state != null && webViews[i].restoreState(state) != null) {
+                    serviceLoaded[i] = true;
+                    continue;
+                }
+                serviceLoaded[i] = false;
             }
         } else {
-            for (int i = 0; i < webViews.length; i++) webViews[i].loadUrl(serviceUrls[i]);
+            serviceLoaded[0] = true;
+            webViews[0].loadUrl(serviceUrls[0]);
         }
         showTab(Math.max(0, Math.min(activeTab, webViews.length - 1)));
     }
@@ -150,6 +158,10 @@ public class MainActivity extends Activity {
 
     private void showTab(int index) {
         activeTab = index;
+        if (index > 0 && !serviceLoaded[index]) {
+            serviceLoaded[index] = true;
+            webViews[index].loadUrl(serviceUrls[index]);
+        }
         for (int i = 0; i < webViews.length; i++) {
             webViews[i].setVisibility(i == index ? View.VISIBLE : View.GONE);
         }
@@ -223,6 +235,7 @@ public class MainActivity extends Activity {
         settings.setUserAgentString(settings.getUserAgentString() + " RelayAndroid/1.0");
 
         CookieManager.getInstance().setAcceptCookie(true);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(view, true);
 
         view.addJavascriptInterface(new NotifyBridge(), "AndroidNotify");
 
@@ -234,6 +247,7 @@ public class MainActivity extends Activity {
                 String host = url == null ? null : Uri.parse(url).getHost();
                 if (index > 0 && host != null && host.equalsIgnoreCase(portalHost())) {
                     // A service bounced us to the portal login: show it in the portal tab.
+                    serviceLoaded[index] = false;
                     wv.stopLoading();
                     showTab(0);
                     webViews[0].loadUrl(url);
@@ -605,7 +619,13 @@ public class MainActivity extends Activity {
                 if (!url.startsWith("http://") && !url.startsWith("https://")) url = "http://" + url;
                 prefs.edit().putString(KEY_URL, url).apply();
                 serviceUrls = buildServiceUrls(url);
-                for (int i = 0; i < webViews.length; i++) webViews[i].loadUrl(serviceUrls[i]);
+                serviceLoaded = new boolean[webViews.length];
+                for (WebView view : webViews) {
+                    view.stopLoading();
+                    view.loadUrl("about:blank");
+                }
+                serviceLoaded[0] = true;
+                webViews[0].loadUrl(serviceUrls[0]);
                 showTab(0);
             })
             .setNegativeButton("Cancel", null)
@@ -617,11 +637,18 @@ public class MainActivity extends Activity {
         super.onSaveInstanceState(outState);
         outState.putInt("activeTab", activeTab);
         if (webViews == null) return;
+        outState.putBooleanArray("loaded", serviceLoaded);
         for (int i = 0; i < webViews.length; i++) {
             Bundle state = new Bundle();
             webViews[i].saveState(state);
             outState.putBundle("web" + i, state);
         }
+    }
+
+    @Override
+    protected void onPause() {
+        CookieManager.getInstance().flush();
+        super.onPause();
     }
 
     @Override

@@ -53,3 +53,12 @@
   bounces to the portal login shows it in the Portal tab.
 - Notification bridge accepts only trusted portal/service hosts.
 - Bumped to versionCode 6 / versionName 2.2 and rebuilt the APK.
+
+## 2026-12-15 (v2.3 auth persistence)
+- Service tabs are now lazy-loaded: only the portal loads at startup, and
+  Chat/Agent load when first opened (with the portal cookie already set).
+- A service that bounces to the portal login is marked unloaded and retried
+  next time, instead of leaving the login page stuck in its tab.
+- Enabled third-party cookies for the WebViews and flush the cookie jar in
+  `onPause`, so the portal session persists across app restarts.
+- Bumped to versionCode 7 / versionName 2.3 and rebuilt the APK.

@@ -58,8 +58,9 @@ may show a warning for an unknown developer - choose "Install anyway".
 4. Log in once on the Portal tab
    (`https://www.blazejowski.co.uk`, token from `data/token`). The session
    cookie is shared by all tabs.
-5. **Chat** and **Agent** load their subdomains directly inside the app.
-   Cross-service links switch tabs instead of opening the system browser.
+5. **Chat** and **Agent** load on first open, after the portal session is
+   set, and keep their state afterwards. They run directly inside the app;
+   cross-service links switch tabs instead of opening the system browser.
    If a service needs a login it jumps back to the Portal tab.
 6. On first connection to a self-signed host the app asks you to trust the
    certificate - compare the SHA-256 fingerprint with the one printed by the
