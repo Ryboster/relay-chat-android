@@ -133,3 +133,9 @@
 - Poller is a plain background service + AlarmManager backup.
 - Only Chat messages channel alerts remain.
 - versionCode 21 / versionName 2.17.
+
+## 2026-12-15 (v2.18 restore quiet FGS)
+- v2.17 removed FGS → Samsung killed the poller → no message alerts.
+- Restored silent static foreground keep-alive (IMPORTANCE_LOW, never updated).
+- HTTPS poll + Bearer token + Settings interval unchanged.
+- versionCode 22 / versionName 2.18.

@@ -47,7 +47,7 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="No permanent status notification. Only new-message alerts are shown. For best results on Samsung, disable battery optimization for Relay Chat."
+            android:text="Android/Samsung require one silent keep-alive notice so message alerts work in the background. That is not a chat notification. Real messages use the Chat messages channel."
             android:textColor="#6a7a70"
             android:textSize="12sp"
             android:paddingTop="20dp"

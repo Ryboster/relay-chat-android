@@ -1,19 +1,21 @@
 package dev.relay.chat;
 
-import android.app.AlarmManager;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.pm.ServiceInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
-import android.os.SystemClock;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -29,19 +31,15 @@ import java.util.Set;
 import javax.net.ssl.HttpsURLConnection;
 
 /**
- * Background HTTPS message poller with <b>no</b> ongoing/status notification.
- * Only posts real message alerts via {@link MessageNotifier}.
- * <p>
- * Android may still kill background work aggressively without a foreground
- * service; we reschedule with {@link AlarmManager} as a backup. No static
- * "running in background" notice is shown.
+ * HTTPS background poller. Uses a silent, static foreground notification so
+ * Android/Samsung will not kill the process (required for reliable alerts).
+ * That notice is not a message alert — real messages use {@link MessageNotifier}.
  */
 public class RelayNotifyService extends Service {
     public static final String ACTION_START = "dev.relay.chat.NOTIFY_START";
     public static final String ACTION_STOP = "dev.relay.chat.NOTIFY_STOP";
     public static final String ACTION_TEST = "dev.relay.chat.NOTIFY_TEST";
     public static final String ACTION_RESTART = "dev.relay.chat.NOTIFY_RESTART";
-    public static final String ACTION_ALARM = "dev.relay.chat.NOTIFY_ALARM";
 
     static final String PREFS = "relay";
     static final String KEY_URL = "server_url";
@@ -51,7 +49,8 @@ public class RelayNotifyService extends Service {
     private static final String KEY_SINCE = "notify_since_ts";
     private static final String KEY_SEEN = "notify_seen_ids";
     private static final String DEFAULT_URL = "https://www.blazejowski.co.uk";
-    private static final int ALARM_REQ = 7101;
+    private static final String FG_CHANNEL = "relay_keepalive_v3";
+    private static final int FG_ID = 42;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private MessageNotifier notifier;
@@ -69,17 +68,7 @@ public class RelayNotifyService extends Service {
         } catch (Throwable t) {
             notifier = null;
         }
-        // Drop leftover quiet FGS channels from older builds.
-        try {
-            android.app.NotificationManager nm =
-                    (android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-            if (nm != null) {
-                nm.deleteNotificationChannel("relay_keepalive");
-                nm.deleteNotificationChannel("relay_service_quiet");
-                nm.cancel(42);
-            }
-        } catch (Throwable ignored) {
-        }
+        ensureFgChannel();
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         sinceTs = prefs.getLong(KEY_SINCE, 0L);
         if (sinceTs <= 0L) sinceTs = System.currentTimeMillis() - 2000L;
@@ -93,12 +82,18 @@ public class RelayNotifyService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        // No startForeground — no static notification.
-        String action = intent != null ? intent.getAction() : ACTION_START;
+        // Must call startForeground promptly after startForegroundService.
+        try {
+            promoteForeground();
+        } catch (Throwable t) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
 
+        String action = intent != null ? intent.getAction() : ACTION_START;
         if (ACTION_STOP.equals(action)) {
             stopWorking();
-            cancelAlarm();
+            stopForeground(true);
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -106,27 +101,16 @@ public class RelayNotifyService extends Service {
             if (notifier != null) {
                 notifier.post("Relay Chat", "Test notification — message alerts work.");
             }
-            // Keep poller running too.
         }
         if (ACTION_RESTART.equals(action)) {
             stopWorking();
         }
 
-        if (ACTION_ALARM.equals(action)) {
-            // One-shot wake from AlarmManager: poll once, reschedule, exit if no loop.
-            if (!running) {
-                kickOnceAndReschedule();
-                return START_NOT_STICKY;
-            }
-        }
-
         if (!canPostNotifications()) {
-            scheduleAlarm(Math.max(pollIntervalMs(), 15000L));
             return START_STICKY;
         }
 
         startWorking();
-        scheduleAlarm(pollIntervalMs());
         return START_STICKY;
     }
 
@@ -138,8 +122,6 @@ public class RelayNotifyService extends Service {
     @Override
     public void onDestroy() {
         stopWorking();
-        // Leave alarm so checks can resume without a sticky notification.
-        scheduleAlarm(pollIntervalMs());
         super.onDestroy();
     }
 
@@ -177,28 +159,6 @@ public class RelayNotifyService extends Service {
         persistState();
     }
 
-    private void kickOnceAndReschedule() {
-        acquireWake();
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    if (canPostNotifications() && accessToken() != null && !accessToken().isEmpty()) {
-                        pollOnce();
-                    }
-                } catch (Throwable ignored) {
-                } finally {
-                    releaseWake();
-                    scheduleAlarm(pollIntervalMs());
-                    // If no long-lived loop, don't keep an empty service.
-                    if (!running) {
-                        stopSelf();
-                    }
-                }
-            }
-        }, "relay-alarm-poll").start();
-    }
-
     private void pollLoop() {
         int failStreak = 0;
         while (running && !Thread.currentThread().isInterrupted()) {
@@ -206,7 +166,6 @@ public class RelayNotifyService extends Service {
                 pollOnce();
                 failStreak = 0;
                 renewWake();
-                scheduleAlarm(pollIntervalMs());
             } catch (Throwable t) {
                 failStreak++;
             }
@@ -227,8 +186,7 @@ public class RelayNotifyService extends Service {
         if (token == null || token.isEmpty()) {
             throw new RuntimeException("no token");
         }
-        String url = httpsPollUrl(sinceTs);
-        HttpsURLConnection conn = openHttps(url, token);
+        HttpsURLConnection conn = openHttps(httpsPollUrl(sinceTs), token);
         int code = conn.getResponseCode();
         InputStream in = code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream();
         String body = readAll(in);
@@ -302,38 +260,6 @@ public class RelayNotifyService extends Service {
         return posted;
     }
 
-    private void scheduleAlarm(long delayMs) {
-        try {
-            AlarmManager am = (AlarmManager) getSystemService(ALARM_SERVICE);
-            if (am == null) return;
-            Intent i = new Intent(this, RelayNotifyService.class);
-            i.setAction(ACTION_ALARM);
-            int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
-            PendingIntent pi = PendingIntent.getService(this, ALARM_REQ, i, flags);
-            long when = SystemClock.elapsedRealtime() + Math.max(delayMs, 2000L);
-            if (Build.VERSION.SDK_INT >= 23) {
-                am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, when, pi);
-            } else {
-                am.setExact(AlarmManager.ELAPSED_REALTIME_WAKEUP, when, pi);
-            }
-        } catch (Throwable ignored) {
-        }
-    }
-
-    private void cancelAlarm() {
-        try {
-            AlarmManager am = (AlarmManager) getSystemService(ALARM_SERVICE);
-            if (am == null) return;
-            Intent i = new Intent(this, RelayNotifyService.class);
-            i.setAction(ACTION_ALARM);
-            PendingIntent pi = PendingIntent.getService(
-                    this, ALARM_REQ, i,
-                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-            am.cancel(pi);
-        } catch (Throwable ignored) {
-        }
-    }
-
     private String accessToken() {
         try {
             return getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_TOKEN, "");
@@ -374,7 +300,7 @@ public class RelayNotifyService extends Service {
         conn.setInstanceFollowRedirects(false);
         conn.setRequestMethod("GET");
         conn.setRequestProperty("Accept", "application/json");
-        conn.setRequestProperty("User-Agent", "RelayAndroidPoll/2.17");
+        conn.setRequestProperty("User-Agent", "RelayAndroidPoll/2.18");
         conn.setRequestProperty("Authorization", "Bearer " + token);
         return conn;
     }
@@ -413,6 +339,50 @@ public class RelayNotifyService extends Service {
                 == PackageManager.PERMISSION_GRANTED;
     }
 
+    /** Silent static FGS notice — never updated with debug text. */
+    private void promoteForeground() {
+        Intent open = new Intent(this, MainActivity.class);
+        open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                | Intent.FLAG_ACTIVITY_NEW_TASK);
+        PendingIntent pi = PendingIntent.getActivity(
+                this, 1, open,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        Notification n = new Notification.Builder(this, FG_CHANNEL)
+                .setContentTitle("Relay Chat")
+                .setContentText("Message alerts active")
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentIntent(pi)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setCategory(Notification.CATEGORY_SERVICE)
+                .setPriority(Notification.PRIORITY_MIN)
+                .build();
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(FG_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+        } else {
+            startForeground(FG_ID, n);
+        }
+    }
+
+    private void ensureFgChannel() {
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        if (nm == null) return;
+        try {
+            nm.deleteNotificationChannel("relay_keepalive");
+            nm.deleteNotificationChannel("relay_service_quiet");
+        } catch (Throwable ignored) {
+        }
+        NotificationChannel ch = new NotificationChannel(
+                FG_CHANNEL, "Keep-alive (required)", NotificationManager.IMPORTANCE_LOW);
+        // LOW (not MIN): some Samsungs drop MIN FGS and then kill the service.
+        ch.setDescription("Silent keep-alive so message alerts work in the background. Not a chat message. You can collapse this notification.");
+        ch.setShowBadge(false);
+        ch.setSound(null, null);
+        ch.enableVibration(false);
+        ch.setLockscreenVisibility(Notification.VISIBILITY_SECRET);
+        nm.createNotificationChannel(ch);
+    }
+
     private void acquireWake() {
         try {
             if (wakeLock != null && wakeLock.isHeld()) return;
@@ -420,14 +390,14 @@ public class RelayNotifyService extends Service {
             if (pm == null) return;
             wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "relay:poll");
             wakeLock.setReferenceCounted(false);
-            wakeLock.acquire(10 * 60 * 1000L);
+            wakeLock.acquire(15 * 60 * 1000L);
         } catch (Throwable ignored) {
         }
     }
 
     private void renewWake() {
         try {
-            if (wakeLock != null && wakeLock.isHeld()) wakeLock.acquire(10 * 60 * 1000L);
+            if (wakeLock != null && wakeLock.isHeld()) wakeLock.acquire(15 * 60 * 1000L);
             else acquireWake();
         } catch (Throwable ignored) {
         }
@@ -451,12 +421,12 @@ public class RelayNotifyService extends Service {
                 .apply();
     }
 
-    /** Always plain startService — never startForegroundService. */
     public static void start(Context ctx) {
         try {
             Intent i = new Intent(ctx, RelayNotifyService.class);
             i.setAction(ACTION_START);
-            ctx.startService(i);
+            if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i);
+            else ctx.startService(i);
         } catch (Throwable ignored) {
         }
     }
@@ -474,7 +444,8 @@ public class RelayNotifyService extends Service {
         try {
             Intent i = new Intent(ctx, RelayNotifyService.class);
             i.setAction(ACTION_RESTART);
-            ctx.startService(i);
+            if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i);
+            else ctx.startService(i);
         } catch (Throwable ignored) {
         }
     }
@@ -483,7 +454,8 @@ public class RelayNotifyService extends Service {
         try {
             Intent i = new Intent(ctx, RelayNotifyService.class);
             i.setAction(ACTION_TEST);
-            ctx.startService(i);
+            if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i);
+            else ctx.startService(i);
         } catch (Throwable t) {
             try {
                 new MessageNotifier(ctx).post("Relay Chat", "Test notification");
