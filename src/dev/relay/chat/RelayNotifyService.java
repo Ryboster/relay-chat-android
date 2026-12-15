@@ -16,47 +16,55 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
-import android.webkit.CookieManager;
 
-import org.java_websocket.client.WebSocketClient;
-import org.java_websocket.handshake.ServerHandshake;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.net.URI;
-import java.util.HashMap;
-import java.util.Map;
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
+import java.util.Set;
 
-import javax.net.ssl.SSLSocketFactory;
+import javax.net.ssl.HttpsURLConnection;
 
 /**
- * Foreground WebSocket notifier. Safe on Android 13 / Samsung: starts
- * foreground immediately, never touches CookieManager until WebView has
- * initialized the cookie store, and degrades gracefully on errors.
+ * Background poller (every 3s). HTTPS only. Authenticates with the portal
+ * access token via Authorization: Bearer over TLS — never HTTP, never query string.
  */
 public class RelayNotifyService extends Service {
     public static final String ACTION_START = "dev.relay.chat.NOTIFY_START";
     public static final String ACTION_STOP = "dev.relay.chat.NOTIFY_STOP";
     public static final String ACTION_TEST = "dev.relay.chat.NOTIFY_TEST";
 
-    private static final String PREFS = "relay";
-    private static final String KEY_URL = "server_url";
+    static final String PREFS = "relay";
+    static final String KEY_URL = "server_url";
+    static final String KEY_TOKEN = "access_token";
+    private static final String KEY_SINCE = "notify_since_ts";
+    private static final String KEY_SEEN = "notify_seen_ids";
     private static final String DEFAULT_URL = "https://www.blazejowski.co.uk";
     private static final String FG_CHANNEL = "relay_keepalive";
     private static final int FG_ID = 42;
+    private static final long POLL_MS = 3000L;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private WebSocketClient client;
     private MessageNotifier notifier;
     private boolean running;
-    private int backoffMs = 2000;
-    private String selfIp = "";
     private PowerManager.WakeLock wakeLock;
+    private Thread worker;
+    private final Set<String> seenIds = new HashSet<String>();
+    private long sinceTs;
+    private volatile String statusText = "Starting…";
 
-    private final Runnable reconnect = new Runnable() {
+    private final Runnable fgUpdater = new Runnable() {
         @Override
         public void run() {
-            if (running) connectSafe();
+            try {
+                startAsForeground("Relay Chat", statusText);
+            } catch (Throwable ignored) {
+            }
         }
     };
 
@@ -69,53 +77,46 @@ public class RelayNotifyService extends Service {
             notifier = null;
         }
         ensureFgChannel();
+        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        sinceTs = prefs.getLong(KEY_SINCE, 0L);
+        if (sinceTs <= 0L) sinceTs = System.currentTimeMillis() - 2000L;
+        String seen = prefs.getString(KEY_SEEN, "");
+        if (seen != null && !seen.isEmpty()) {
+            for (String id : seen.split(",")) {
+                if (id != null && !id.isEmpty()) seenIds.add(id);
+            }
+        }
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        // ALWAYS enter foreground within seconds of startForegroundService.
         try {
-            startAsForeground("Relay Chat", "Starting…");
+            startAsForeground("Relay Chat", statusText);
         } catch (Throwable t) {
-            // Without a visible FG notification Android will kill us — stop cleanly.
             stopSelf();
             return START_NOT_STICKY;
         }
 
         String action = intent != null ? intent.getAction() : ACTION_START;
         if (ACTION_STOP.equals(action)) {
-            running = false;
-            handler.removeCallbacks(reconnect);
-            closeClient();
-            releaseWake();
+            stopWorking();
             stopForeground(true);
             stopSelf();
             return START_NOT_STICKY;
         }
-
         if (ACTION_TEST.equals(action)) {
             if (notifier != null) {
-                notifier.post("Relay Chat", "Test notification — alerts work on this device.");
+                notifier.post("Relay Chat", "Test notification — background poller is alive.");
             }
-            // Fall through and ensure the listener is running too.
         }
 
         if (!canPostNotifications()) {
-            startAsForeground("Relay Chat", "Enable notifications in settings");
-            // Don't spin WS without ability to alert; stay alive so user sees the notice.
+            statusText = "Enable notifications in settings";
+            handler.post(fgUpdater);
             return START_STICKY;
         }
 
-        running = true;
-        acquireWake();
-        startAsForeground("Relay Chat", "Listening for messages…");
-        // Defer connect so onStartCommand returns quickly (Samsung ANR/FGS watchdog).
-        handler.postDelayed(new Runnable() {
-            @Override
-            public void run() {
-                if (running) connectSafe();
-            }
-        }, 400);
+        startWorking();
         return START_STICKY;
     }
 
@@ -126,11 +127,234 @@ public class RelayNotifyService extends Service {
 
     @Override
     public void onDestroy() {
-        running = false;
-        handler.removeCallbacks(reconnect);
-        closeClient();
-        releaseWake();
+        stopWorking();
         super.onDestroy();
+    }
+
+    private void startWorking() {
+        running = true;
+        acquireWake();
+        statusText = "Polling every 3s (HTTPS)…";
+        handler.post(fgUpdater);
+        if (worker != null && worker.isAlive()) return;
+        worker = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                pollLoop();
+            }
+        }, "relay-https-poll");
+        worker.setDaemon(true);
+        worker.start();
+    }
+
+    private void stopWorking() {
+        running = false;
+        if (worker != null) {
+            try {
+                worker.interrupt();
+            } catch (Throwable ignored) {
+            }
+            worker = null;
+        }
+        releaseWake();
+        persistState();
+    }
+
+    private void pollLoop() {
+        int failStreak = 0;
+        while (running && !Thread.currentThread().isInterrupted()) {
+            try {
+                int n = pollOnce();
+                failStreak = 0;
+                statusText = n > 0 ? ("Alerts on · last +" + n) : "Polling · HTTPS · up to date";
+                handler.post(fgUpdater);
+                renewWake();
+            } catch (Throwable t) {
+                failStreak++;
+                String msg = t.getMessage() == null ? "error" : t.getMessage();
+                if (msg.contains("401") || msg.contains("403") || msg.contains("no token")) {
+                    statusText = "Log in once (need access token)";
+                } else {
+                    statusText = "Poll retry · " + msg;
+                }
+                handler.post(fgUpdater);
+            }
+            try {
+                long sleep = POLL_MS;
+                if (failStreak > 0) {
+                    sleep = Math.min(POLL_MS * (1L << Math.min(failStreak, 4)), 30000L);
+                }
+                Thread.sleep(sleep);
+            } catch (InterruptedException e) {
+                break;
+            }
+        }
+    }
+
+    private int pollOnce() throws Exception {
+        String token = accessToken();
+        if (token == null || token.isEmpty()) {
+            throw new RuntimeException("no token");
+        }
+        String url = httpsPollUrl(sinceTs);
+        HttpsURLConnection conn = openHttps(url, token);
+        int code;
+        try {
+            code = conn.getResponseCode();
+        } catch (Exception e) {
+            conn.disconnect();
+            throw e;
+        }
+        InputStream in = code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream();
+        String body = readAll(in);
+        conn.disconnect();
+        if (code == 401 || code == 403) {
+            throw new RuntimeException("HTTP " + code);
+        }
+        if (code < 200 || code >= 300) {
+            throw new RuntimeException("HTTP " + code);
+        }
+
+        JSONObject json = new JSONObject(body);
+        long serverTime = json.optLong("serverTime", System.currentTimeMillis());
+        JSONArray arr = json.optJSONArray("messages");
+        if (arr == null || arr.length() == 0) {
+            if (serverTime > sinceTs) sinceTs = Math.max(sinceTs, serverTime - 1000L);
+            persistState();
+            return 0;
+        }
+
+        int posted = 0;
+        long maxTs = sinceTs;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject row = arr.getJSONObject(i);
+            JSONObject msg = row.optJSONObject("message");
+            if (msg == null) continue;
+            String id = msg.optString("id", "");
+            long ts = msg.optLong("ts", 0L);
+            if (ts > maxTs) maxTs = ts;
+            if (id.isEmpty() || seenIds.contains(id)) continue;
+            seenIds.add(id);
+            if (seenIds.size() > 400) {
+                seenIds.clear();
+                for (int j = 0; j < arr.length(); j++) {
+                    JSONObject m2 = arr.getJSONObject(j).optJSONObject("message");
+                    if (m2 != null) {
+                        String id2 = m2.optString("id", "");
+                        if (!id2.isEmpty()) seenIds.add(id2);
+                    }
+                }
+            }
+
+            String name = msg.optString("name", "Someone");
+            if (name.isEmpty()) name = msg.optString("ip", "Someone");
+            String chatName = row.optString("chatName", "Relay");
+            String text;
+            if ("file".equals(msg.optString("kind"))) {
+                StringBuilder files = new StringBuilder();
+                JSONArray fa = msg.optJSONArray("files");
+                if (fa != null) {
+                    for (int f = 0; f < fa.length(); f++) {
+                        if (f > 0) files.append(", ");
+                        files.append(fa.getJSONObject(f).optString("name", "file"));
+                    }
+                }
+                String t = msg.optString("text", "");
+                text = (t.isEmpty() ? "" : t + " · ") + "📎 "
+                        + (files.length() == 0 ? "file" : files.toString());
+            } else {
+                text = msg.optString("text", "");
+            }
+            if (text.length() > 160) text = text.substring(0, 160) + "…";
+            final String title = chatName + " · " + name;
+            final String bodyText = text;
+            handler.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (notifier != null) notifier.post(title, bodyText);
+                }
+            });
+            posted++;
+        }
+        if (maxTs > sinceTs) sinceTs = maxTs;
+        persistState();
+        return posted;
+    }
+
+    private String accessToken() {
+        try {
+            return getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_TOKEN, "");
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    /** HTTPS only. Rejects anything that is not https:// */
+    private String httpsPollUrl(long since) {
+        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        String portal = prefs.getString(KEY_URL, DEFAULT_URL);
+        if (portal == null || portal.isEmpty()) portal = DEFAULT_URL;
+        portal = portal.trim();
+        if (portal.regionMatches(true, 0, "http://", 0, 7)) {
+            throw new IllegalStateException("HTTP forbidden");
+        }
+        if (!portal.regionMatches(true, 0, "https://", 0, 8)) {
+            portal = "https://" + portal.replaceFirst("^/+", "");
+        }
+        Uri u = Uri.parse(portal);
+        String host = u.getHost();
+        if (host == null || host.isEmpty()) host = "www.blazejowski.co.uk";
+        String root = host.toLowerCase().startsWith("www.") ? host.substring(4) : host;
+        // Always HTTPS. Token goes in Authorization header, never in the URL.
+        return "https://chat." + root + "/api/notify-poll?since=" + since;
+    }
+
+    private HttpsURLConnection openHttps(String urlStr, String token) throws Exception {
+        if (urlStr == null || !urlStr.regionMatches(true, 0, "https://", 0, 8)) {
+            throw new IllegalArgumentException("HTTPS required");
+        }
+        URL url = new URL(urlStr);
+        if (!"https".equalsIgnoreCase(url.getProtocol())) {
+            throw new IllegalArgumentException("HTTPS required");
+        }
+        HttpsURLConnection conn = (HttpsURLConnection) url.openConnection();
+        conn.setConnectTimeout(10000);
+        conn.setReadTimeout(10000);
+        conn.setInstanceFollowRedirects(false); // never follow to http://
+        conn.setRequestMethod("GET");
+        conn.setRequestProperty("Accept", "application/json");
+        conn.setRequestProperty("User-Agent", "RelayAndroidPoll/2.14");
+        // Token only on TLS request headers — never query string, never HTTP.
+        conn.setRequestProperty("Authorization", "Bearer " + token);
+        return conn;
+    }
+
+    private static String readAll(InputStream in) throws Exception {
+        if (in == null) return "";
+        BufferedReader br = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
+        StringBuilder sb = new StringBuilder();
+        String line;
+        while ((line = br.readLine()) != null) sb.append(line);
+        br.close();
+        return sb.toString();
+    }
+
+    private void persistState() {
+        try {
+            SharedPreferences.Editor ed = getSharedPreferences(PREFS, MODE_PRIVATE).edit();
+            ed.putLong(KEY_SINCE, sinceTs);
+            StringBuilder sb = new StringBuilder();
+            int n = 0;
+            for (String id : seenIds) {
+                if (n > 0) sb.append(',');
+                sb.append(id);
+                n++;
+                if (n >= 200) break;
+            }
+            ed.putString(KEY_SEEN, sb.toString());
+            ed.apply();
+        } catch (Throwable ignored) {
+        }
     }
 
     private boolean canPostNotifications() {
@@ -155,8 +379,6 @@ public class RelayNotifyService extends Service {
                 .setOnlyAlertOnce(true)
                 .setCategory(Notification.CATEGORY_SERVICE)
                 .build();
-
-        // API 34+ wants an explicit type; API 33 Samsung is happier with plain startForeground.
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(FG_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
         } else {
@@ -168,10 +390,11 @@ public class RelayNotifyService extends Service {
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (nm == null) return;
         NotificationChannel ch = new NotificationChannel(
-                FG_CHANNEL, "Background connection", NotificationManager.IMPORTANCE_LOW);
-        ch.setDescription("Keeps Relay Chat connected for message alerts");
+                FG_CHANNEL, "Background connection", NotificationManager.IMPORTANCE_MIN);
+        ch.setDescription("Silent status while Relay polls over HTTPS");
         ch.setShowBadge(false);
         ch.setSound(null, null);
+        ch.enableVibration(false);
         nm.createNotificationChannel(ch);
     }
 
@@ -180,9 +403,20 @@ public class RelayNotifyService extends Service {
             if (wakeLock != null && wakeLock.isHeld()) return;
             PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
             if (pm == null) return;
-            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "relay:notify");
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "relay:poll");
             wakeLock.setReferenceCounted(false);
-            wakeLock.acquire(60 * 60 * 1000L); // 1h max chunks; reconnect renews
+            wakeLock.acquire(15 * 60 * 1000L);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void renewWake() {
+        try {
+            if (wakeLock != null && wakeLock.isHeld()) {
+                wakeLock.acquire(15 * 60 * 1000L);
+            } else {
+                acquireWake();
+            }
         } catch (Throwable ignored) {
         }
     }
@@ -195,195 +429,22 @@ public class RelayNotifyService extends Service {
         wakeLock = null;
     }
 
-    private String chatWsUrl() {
-        SharedPreferences prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        String portal = prefs.getString(KEY_URL, DEFAULT_URL);
-        Uri u = Uri.parse(portal == null ? DEFAULT_URL : portal);
-        String host = u.getHost();
-        if (host == null || host.isEmpty()) host = "www.blazejowski.co.uk";
-        String root = host.toLowerCase().startsWith("www.") ? host.substring(4) : host;
-        return "wss://chat." + root + "/ws";
-    }
-
-    private String cookieHeader() {
-        // CookieManager can crash if the WebView provider was never touched.
-        try {
-            CookieManager cm = CookieManager.getInstance();
-            cm.setAcceptCookie(true);
-            SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
-            String portal = prefs.getString(KEY_URL, DEFAULT_URL);
-            Uri u = Uri.parse(portal == null ? DEFAULT_URL : portal);
-            String host = u.getHost();
-            if (host == null) host = "www.blazejowski.co.uk";
-            String root = host.startsWith("www.") ? host.substring(4) : host;
-            String[] urls = new String[] {
-                    portal,
-                    "https://chat." + root + "/",
-                    "https://" + root + "/",
-                    "https://www." + root + "/",
-            };
-            StringBuilder all = new StringBuilder();
-            for (String url : urls) {
-                if (url == null) continue;
-                String c = cm.getCookie(url);
-                if (c != null && !c.isEmpty()) {
-                    if (all.length() > 0) all.append("; ");
-                    all.append(c);
-                }
-            }
-            return all.toString();
-        } catch (Throwable t) {
-            return "";
-        }
-    }
-
-    private void connectSafe() {
-        try {
-            connect();
-        } catch (Throwable t) {
-            scheduleReconnect();
-        }
-    }
-
-    private synchronized void connect() {
-        if (!running) return;
-        closeClient();
-        final String url = chatWsUrl();
-        final String cookie = cookieHeader();
-        Map<String, String> headers = new HashMap<String, String>();
-        if (cookie != null && !cookie.isEmpty()) {
-            headers.put("Cookie", cookie);
-        }
-        headers.put("User-Agent", "RelayAndroidNotify/2.13");
-        URI uri = URI.create(url);
-        client = new WebSocketClient(uri, headers) {
-            @Override
-            public void onOpen(ServerHandshake handshakedata) {
-                backoffMs = 2000;
-                handler.post(new Runnable() {
-                    @Override
-                    public void run() {
-                        try {
-                            startAsForeground("Relay Chat", "Connected · alerts on");
-                        } catch (Throwable ignored) {
-                        }
-                    }
-                });
-                try {
-                    JSONObject hello = new JSONObject();
-                    hello.put("type", "hello");
-                    JSONObject info = new JSONObject();
-                    info.put("ua", "RelayAndroidNotify");
-                    info.put("platform", "android-service");
-                    hello.put("info", info);
-                    send(hello.toString());
-                } catch (Exception ignored) {
-                }
-            }
-
-            @Override
-            public void onMessage(String message) {
-                handleFrame(message);
-            }
-
-            @Override
-            public void onClose(int code, String reason, boolean remote) {
-                scheduleReconnect();
-            }
-
-            @Override
-            public void onError(Exception ex) {
-                scheduleReconnect();
-            }
-        };
-        try {
-            SSLSocketFactory factory = (SSLSocketFactory) SSLSocketFactory.getDefault();
-            client.setSocketFactory(factory);
-        } catch (Throwable ignored) {
-        }
-        client.connect();
-    }
-
-    private void handleFrame(String raw) {
-        try {
-            JSONObject data = new JSONObject(raw);
-            String type = data.optString("type", "");
-            if ("presence".equals(type)) {
-                selfIp = data.optString("selfIp", selfIp);
-                return;
-            }
-            if (!"message".equals(type)) return;
-            JSONObject msg = data.optJSONObject("message");
-            if (msg == null) return;
-            String ip = msg.optString("ip", "");
-            if (!selfIp.isEmpty() && selfIp.equals(ip)) return;
-
-            String name = msg.optString("name", "");
-            if (name.isEmpty()) name = ip.isEmpty() ? "Someone" : ip;
-            String body;
-            if ("file".equals(msg.optString("kind"))) {
-                StringBuilder files = new StringBuilder();
-                JSONArray arr = msg.optJSONArray("files");
-                if (arr != null) {
-                    for (int i = 0; i < arr.length(); i++) {
-                        if (i > 0) files.append(", ");
-                        files.append(arr.getJSONObject(i).optString("name", "file"));
-                    }
-                }
-                String text = msg.optString("text", "");
-                body = (text.isEmpty() ? "" : text + " · ") + "📎 "
-                        + (files.length() == 0 ? "file" : files.toString());
-            } else {
-                body = msg.optString("text", "");
-            }
-            if (body.length() > 160) body = body.substring(0, 160) + "…";
-            final String t = name;
-            final String b = body;
-            handler.post(new Runnable() {
-                @Override
-                public void run() {
-                    if (notifier != null) notifier.post(t, b);
-                }
-            });
-        } catch (Throwable ignored) {
-        }
-    }
-
-    private void scheduleReconnect() {
-        if (!running) return;
-        handler.removeCallbacks(reconnect);
-        handler.postDelayed(reconnect, backoffMs);
-        backoffMs = Math.min(backoffMs * 2, 60000);
-        handler.post(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    startAsForeground("Relay Chat", "Reconnecting…");
-                } catch (Throwable ignored) {
-                }
-            }
-        });
-    }
-
-    private synchronized void closeClient() {
-        if (client != null) {
-            try {
-                client.close();
-            } catch (Throwable ignored) {
-            }
-            client = null;
-        }
+    public static void saveAccessToken(Context ctx, String token) {
+        if (token == null) return;
+        token = token.trim();
+        if (token.isEmpty()) return;
+        ctx.getSharedPreferences(PREFS, MODE_PRIVATE)
+                .edit()
+                .putString(KEY_TOKEN, token)
+                .apply();
     }
 
     public static void start(Context ctx) {
         try {
             Intent i = new Intent(ctx, RelayNotifyService.class);
             i.setAction(ACTION_START);
-            if (Build.VERSION.SDK_INT >= 26) {
-                ctx.startForegroundService(i);
-            } else {
-                ctx.startService(i);
-            }
+            if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i);
+            else ctx.startService(i);
         } catch (Throwable ignored) {
         }
     }
@@ -401,13 +462,9 @@ public class RelayNotifyService extends Service {
         try {
             Intent i = new Intent(ctx, RelayNotifyService.class);
             i.setAction(ACTION_TEST);
-            if (Build.VERSION.SDK_INT >= 26) {
-                ctx.startForegroundService(i);
-            } else {
-                ctx.startService(i);
-            }
+            if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i);
+            else ctx.startService(i);
         } catch (Throwable t) {
-            // last resort: direct local notification without service
             try {
                 new MessageNotifier(ctx).post("Relay Chat", "Test notification");
             } catch (Throwable ignored) {

@@ -362,11 +362,30 @@ public class MainActivity extends Activity {
         public void notify(String title, String body) {
             String host = Uri.parse(currentUrl == null ? "" : currentUrl).getHost();
             if (!isInternalHost(host) && !isInternalHost(lastInternalHost)) return;
-            // JavascriptInterface runs on a binder thread; post to main for NM.
-            runOnUiThread(() -> notifier.post(title, body));
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    notifier.post(title, body);
+                }
+            });
         }
 
-        /** Native shell reports true while the Activity is paused/stopped. */
+        /**
+         * Called by the portal login page after a successful password/token login.
+         * Stored only in app private prefs; poller sends it as Bearer over HTTPS.
+         */
+        @JavascriptInterface
+        public void saveAccessToken(String token) {
+            if (token == null || token.trim().isEmpty()) return;
+            RelayNotifyService.saveAccessToken(getApplicationContext(), token.trim());
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    scheduleNotifyService();
+                }
+            });
+        }
+
         @JavascriptInterface
         public boolean isBackground() {
             return appInBackground;

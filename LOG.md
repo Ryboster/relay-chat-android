@@ -113,3 +113,10 @@
   first; startForeground immediately in onStartCommand; cookie access try/catch;
   drop foregroundServiceType dataSync on API 33.
 - versionCode 17 / versionName 2.13.
+
+## 2026-12-15 (v2.15 HTTPS poll + token)
+- Background notifier polls GET /api/notify-poll every 3s over HTTPS only.
+- Access token stored at login via AndroidNotify.saveAccessToken; sent as
+  Authorization: Bearer (never HTTP, never query string).
+- Portal accepts Bearer for proxied hosts; web-chat accepts Bearer in portal-only.
+- versionCode 19 / versionName 2.15.

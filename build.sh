@@ -31,26 +31,13 @@ mkdir -p "$OUT/gen" "$OUT/classes" "$OUT/dex" "$OUT/lib-classes"
   --java "$OUT/gen" \
   --auto-add-overlay
 
-CP="$ANDROID_JAR"
-for j in "$LIBS"/*.jar; do
-  [ -f "$j" ] || continue
-  CP="$CP:$j"
-done
-
+# Polling build: no third-party jars required (plain HttpURLConnection).
 javac -source 8 -target 8 -parameters -Xlint:-options \
-  -classpath "$CP" \
+  -classpath "$ANDROID_JAR" \
   -d "$OUT/classes" \
   $(find src "$OUT/gen" -name '*.java')
 
-# Dex app classes + third-party jars (Java-WebSocket, etc.)
-D8_IN=()
-while IFS= read -r -d '' f; do D8_IN+=("$f"); done < <(find "$OUT/classes" -name '*.class' -print0)
-for j in "$LIBS"/*.jar; do
-  [ -f "$j" ] || continue
-  D8_IN+=("$j")
-done
-
-"$BT/d8" --lib "$ANDROID_JAR" --output "$OUT/dex" "${D8_IN[@]}"
+"$BT/d8" --lib "$ANDROID_JAR" --output "$OUT/dex" $(find "$OUT/classes" -name '*.class')
 
 cp "$OUT/base.apk" "$OUT/unaligned.apk"
 (cd "$OUT" && zip -q -j unaligned.apk dex/classes.dex)
