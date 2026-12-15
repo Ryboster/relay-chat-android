@@ -12,9 +12,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
-import android.graphics.Color;
-import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.net.http.SslCertificate;
 import android.net.http.SslError;
@@ -24,10 +21,8 @@ import android.os.Environment;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.text.InputType;
-import android.view.Gravity;
 import android.view.Menu;
 import android.view.MenuItem;
-import android.view.View;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.SslErrorHandler;
@@ -39,9 +34,6 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.EditText;
-import android.widget.FrameLayout;
-import android.widget.LinearLayout;
-import android.widget.TextView;
 import android.widget.Toast;
 
 import org.json.JSONArray;
@@ -68,16 +60,11 @@ public class MainActivity extends Activity {
     // Set to "owner/repo" once the GitHub repository exists.
     private static final String GITHUB_REPO = "Ryboster/relay-chat-android";
 
-    private WebView[] webViews;
-    private String[] serviceUrls;
-    private boolean[] serviceLoaded;
-    private int activeTab = 0;
-    private LinearLayout tabBar;
+    private WebView webView;
     private ValueCallback<Uri[]> fileCallback;
     private SharedPreferences prefs;
     private boolean updating = false;
     private volatile String currentPageUrl = "";
-    private static final String[] SERVICE_LABELS = { "Portal", "Chat", "Agent" };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -89,136 +76,16 @@ public class MainActivity extends Activity {
             requestPermissions(new String[] { "android.permission.POST_NOTIFICATIONS" }, NOTIFICATION_PERMISSION);
         }
 
-        serviceUrls = buildServiceUrls(prefs.getString(KEY_URL, DEFAULT_URL));
-        buildUi();
-        serviceLoaded = new boolean[webViews.length];
+        webView = new WebView(this);
+        configureWebView(webView);
+        setContentView(webView);
 
+        String url = prefs.getString(KEY_URL, DEFAULT_URL);
         if (savedInstanceState != null) {
-            activeTab = savedInstanceState.getInt("activeTab", 0);
-            boolean[] loaded = savedInstanceState.getBooleanArray("loaded");
-            if (loaded != null && loaded.length == serviceLoaded.length) serviceLoaded = loaded;
-            for (int i = 0; i < webViews.length; i++) {
-                Bundle state = savedInstanceState.getBundle("web" + i);
-                if (state != null && webViews[i].restoreState(state) != null) {
-                    serviceLoaded[i] = true;
-                    continue;
-                }
-                serviceLoaded[i] = false;
-            }
+            webView.restoreState(savedInstanceState);
         } else {
-            serviceLoaded[0] = true;
-            webViews[0].loadUrl(serviceUrls[0]);
+            webView.loadUrl(url);
         }
-        showTab(Math.max(0, Math.min(activeTab, webViews.length - 1)));
-    }
-
-    private int dp(int value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
-    }
-
-    private void buildUi() {
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(0xFF0D1014);
-
-        FrameLayout content = new FrameLayout(this);
-        root.addView(content, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
-
-        webViews = new WebView[serviceUrls.length];
-        for (int i = 0; i < serviceUrls.length; i++) {
-            WebView view = new WebView(this);
-            configureWebView(view);
-            view.setVisibility(i == 0 ? View.VISIBLE : View.GONE);
-            content.addView(view, new FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-            webViews[i] = view;
-        }
-
-        tabBar = new LinearLayout(this);
-        tabBar.setOrientation(LinearLayout.HORIZONTAL);
-        tabBar.setBackgroundColor(0xFF121714);
-        tabBar.setPadding(dp(4), dp(6), dp(4), dp(6));
-        for (int i = 0; i < serviceUrls.length; i++) {
-            final int index = i;
-            TextView button = new TextView(this);
-            button.setText(i < SERVICE_LABELS.length ? SERVICE_LABELS[i] : "Service " + (i + 1));
-            button.setGravity(Gravity.CENTER);
-            button.setTextSize(13);
-            button.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
-            button.setOnClickListener((v) -> showTab(index));
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(46), 1f);
-            params.setMargins(dp(3), 0, dp(3), 0);
-            tabBar.addView(button, params);
-        }
-        root.addView(tabBar, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        setContentView(root);
-    }
-
-    private void showTab(int index) {
-        activeTab = index;
-        if (index > 0 && !serviceLoaded[index]) {
-            serviceLoaded[index] = true;
-            webViews[index].loadUrl(serviceUrls[index]);
-        }
-        for (int i = 0; i < webViews.length; i++) {
-            webViews[i].setVisibility(i == index ? View.VISIBLE : View.GONE);
-        }
-        for (int i = 0; i < tabBar.getChildCount(); i++) {
-            TextView button = (TextView) tabBar.getChildAt(i);
-            boolean active = i == index;
-            button.setTextColor(active ? 0xFF0D1014 : 0xFF8B98A5);
-            GradientDrawable background = new GradientDrawable();
-            background.setCornerRadius(dp(8));
-            background.setColor(active ? 0xFFC8F26A : Color.TRANSPARENT);
-            button.setBackground(background);
-        }
-        webViews[index].requestFocus();
-    }
-
-    private int serviceIndexForHost(String host) {
-        if (host == null) return -1;
-        for (int i = 0; i < serviceUrls.length; i++) {
-            String serviceHost = Uri.parse(serviceUrls[i]).getHost();
-            if (host.equalsIgnoreCase(serviceHost)) return i;
-        }
-        return -1;
-    }
-
-    private static String[] buildServiceUrls(String base) {
-        Uri uri = Uri.parse(base);
-        String scheme = uri.getScheme() == null ? "https" : uri.getScheme();
-        String host = uri.getHost();
-        if (host == null || host.matches("[0-9.]+")) {
-            return new String[] { base, base, base };
-        }
-        String root = host.startsWith("www.") ? host.substring(4) : host;
-        return new String[] {
-                scheme + "://" + host + "/",
-                scheme + "://chat." + root + "/",
-                scheme + "://agent." + root + "/"
-        };
-    }
-
-    private String portalHost() {
-        return Uri.parse(serviceUrls[0]).getHost();
-    }
-
-    private int indexOfWebView(WebView view) {
-        for (int i = 0; i < webViews.length; i++) {
-            if (webViews[i] == view) return i;
-        }
-        return -1;
-    }
-
-    private boolean isTrustedHost(String host) {
-        if (host == null) return false;
-        if (serviceIndexForHost(host) >= 0) return true;
-        String portal = portalHost();
-        if (portal == null) return false;
-        String root = portal.startsWith("www.") ? portal.substring(4) : portal;
-        return host.equals(root) || host.endsWith("." + root);
     }
 
     private void configureWebView(WebView view) {
@@ -243,15 +110,6 @@ public class MainActivity extends Activity {
             @Override
             public void onPageStarted(WebView wv, String url, android.graphics.Bitmap favicon) {
                 currentPageUrl = url == null ? "" : url;
-                int index = indexOfWebView(wv);
-                String host = url == null ? null : Uri.parse(url).getHost();
-                if (index > 0 && host != null && host.equalsIgnoreCase(portalHost())) {
-                    // A service bounced us to the portal login: show it in the portal tab.
-                    serviceLoaded[index] = false;
-                    wv.stopLoading();
-                    showTab(0);
-                    webViews[0].loadUrl(url);
-                }
             }
 
             @Override
@@ -292,15 +150,7 @@ public class MainActivity extends Activity {
                 String scheme = uri.getScheme();
                 String host = uri.getHost();
                 boolean web = "http".equals(scheme) || "https".equals(scheme);
-                if (web && host != null) {
-                    int target = serviceIndexForHost(host);
-                    if (target >= 0) {
-                        if (target == indexOfWebView(wv)) return false;
-                        showTab(target);
-                        webViews[target].loadUrl(uri.toString());
-                        return true;
-                    }
-                }
+                if (web && isInternalHost(host)) return false;
                 try {
                     startActivity(new Intent(Intent.ACTION_VIEW, uri));
                 } catch (Exception ignored) {
@@ -351,12 +201,29 @@ public class MainActivity extends Activity {
         public void notify(String title, String body) {
             try {
                 String pageHost = Uri.parse(currentPageUrl).getHost();
-                if (!isTrustedHost(pageHost)) return;
+                if (!isInternalHost(pageHost)) return;
             } catch (Exception e) {
                 return;
             }
             postNotification(title, body);
         }
+    }
+
+    private String portalHost() {
+        return Uri.parse(prefs.getString(KEY_URL, DEFAULT_URL)).getHost();
+    }
+
+    private String rootDomain() {
+        String host = portalHost();
+        if (host == null) return null;
+        return host.startsWith("www.") ? host.substring(4) : host;
+    }
+
+    private boolean isInternalHost(String host) {
+        if (host == null) return false;
+        String root = rootDomain();
+        if (root == null) return false;
+        return host.equals(root) || host.endsWith("." + root) || host.equals(portalHost());
     }
 
     private static String certFingerprint(SslCertificate cert) {
@@ -448,7 +315,7 @@ public class MainActivity extends Activity {
             return true;
         }
         if (item.getItemId() == 2) {
-            if (webViews != null) webViews[activeTab].reload();
+            if (webView != null) webView.reload();
             return true;
         }
         if (item.getItemId() == 3) {
@@ -618,15 +485,7 @@ public class MainActivity extends Activity {
                 if (url.isEmpty()) return;
                 if (!url.startsWith("http://") && !url.startsWith("https://")) url = "http://" + url;
                 prefs.edit().putString(KEY_URL, url).apply();
-                serviceUrls = buildServiceUrls(url);
-                serviceLoaded = new boolean[webViews.length];
-                for (WebView view : webViews) {
-                    view.stopLoading();
-                    view.loadUrl("about:blank");
-                }
-                serviceLoaded[0] = true;
-                webViews[0].loadUrl(serviceUrls[0]);
-                showTab(0);
+                webView.loadUrl(url);
             })
             .setNegativeButton("Cancel", null)
             .show();
@@ -635,13 +494,15 @@ public class MainActivity extends Activity {
     @Override
     protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
-        outState.putInt("activeTab", activeTab);
-        if (webViews == null) return;
-        outState.putBooleanArray("loaded", serviceLoaded);
-        for (int i = 0; i < webViews.length; i++) {
-            Bundle state = new Bundle();
-            webViews[i].saveState(state);
-            outState.putBundle("web" + i, state);
+        if (webView != null) webView.saveState(outState);
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (webView != null && webView.canGoBack()) {
+            webView.goBack();
+        } else {
+            super.onBackPressed();
         }
     }
 
@@ -652,24 +513,8 @@ public class MainActivity extends Activity {
     }
 
     @Override
-    public void onBackPressed() {
-        WebView active = webViews == null ? null : webViews[activeTab];
-        if (active != null && active.canGoBack()) {
-            active.goBack();
-        } else if (activeTab != 0) {
-            showTab(0);
-        } else {
-            super.onBackPressed();
-        }
-    }
-
-    @Override
     protected void onDestroy() {
-        if (webViews != null) {
-            for (WebView view : webViews) {
-                if (view != null) view.destroy();
-            }
-        }
+        if (webView != null) webView.destroy();
         super.onDestroy();
     }
 }

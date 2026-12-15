@@ -62,3 +62,11 @@
 - Enabled third-party cookies for the WebViews and flush the cookie jar in
   `onPause`, so the portal session persists across app restarts.
 - Bumped to versionCode 7 / versionName 2.3 and rebuilt the APK.
+
+## 2026-12-15 (v2.4 portal-only navigation)
+- Removed the bottom tabs. The app is a single WebView that starts at the
+  portal; the portal's tiled list is the only access point.
+- Portal-domain links (portal and subservices) stay in the app; external
+  links open the browser.
+- Cookie jar flush and third-party cookies retained for session
+  persistence. Bumped to versionCode 8 / versionName 2.4 and rebuilt.
