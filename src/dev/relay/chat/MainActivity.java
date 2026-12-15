@@ -12,6 +12,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.graphics.Color;
 import android.net.Uri;
 import android.net.http.SslCertificate;
 import android.net.http.SslError;
@@ -21,6 +22,9 @@ import android.os.Environment;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.text.InputType;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
 import android.view.Menu;
 import android.view.MenuItem;
 import android.webkit.CookieManager;
@@ -34,6 +38,9 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.EditText;
+import android.widget.ImageButton;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.Toast;
 
 import org.json.JSONArray;
@@ -61,6 +68,8 @@ public class MainActivity extends Activity {
     private static final String GITHUB_REPO = "Ryboster/relay-chat-android";
 
     private WebView webView;
+    private ImageButton backBtn;
+    private ImageButton forwardBtn;
     private ValueCallback<Uri[]> fileCallback;
     private SharedPreferences prefs;
     private boolean updating = false;
@@ -78,7 +87,7 @@ public class MainActivity extends Activity {
 
         webView = new WebView(this);
         configureWebView(webView);
-        setContentView(webView);
+        setContentView(buildContentView());
 
         String url = prefs.getString(KEY_URL, DEFAULT_URL);
         if (savedInstanceState != null) {
@@ -110,6 +119,13 @@ public class MainActivity extends Activity {
             @Override
             public void onPageStarted(WebView wv, String url, android.graphics.Bitmap favicon) {
                 currentPageUrl = url == null ? "" : url;
+                updateNavButtons();
+            }
+
+            @Override
+            public void onPageFinished(WebView wv, String url) {
+                currentPageUrl = url == null ? "" : url;
+                updateNavButtons();
             }
 
             @Override
@@ -194,6 +210,68 @@ public class MainActivity extends Activity {
                 Toast.makeText(this, "Download failed", Toast.LENGTH_SHORT).show();
             }
         });
+    }
+
+    private int dp(int value) {
+        return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value,
+                getResources().getDisplayMetrics()));
+    }
+
+    private View buildContentView() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Color.rgb(13, 16, 20));
+
+        root.addView(webView, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackgroundColor(Color.rgb(13, 16, 20));
+        bar.setPadding(dp(4), dp(2), dp(4), dp(2));
+
+        backBtn = navButton(R.drawable.ic_back, "Back", v -> {
+            if (webView.canGoBack()) webView.goBack();
+        });
+        forwardBtn = navButton(R.drawable.ic_forward, "Forward", v -> {
+            if (webView.canGoForward()) webView.goForward();
+        });
+        ImageButton homeBtn = navButton(R.drawable.ic_home, "Portal",
+                v -> webView.loadUrl(prefs.getString(KEY_URL, DEFAULT_URL)));
+        ImageButton reloadBtn = navButton(R.drawable.ic_reload, "Reload", v -> webView.reload());
+
+        for (View button : new View[] { backBtn, forwardBtn, homeBtn, reloadBtn }) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            bar.addView(button, lp);
+        }
+
+        root.addView(bar, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        updateNavButtons();
+        return root;
+    }
+
+    private ImageButton navButton(int icon, String description, View.OnClickListener listener) {
+        ImageButton button = new ImageButton(this);
+        button.setImageResource(icon);
+        button.setScaleType(ImageView.ScaleType.CENTER);
+        button.setContentDescription(description);
+        button.setPadding(0, dp(10), 0, dp(10));
+        TypedValue ripple = new TypedValue();
+        getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, ripple, true);
+        button.setBackgroundResource(ripple.resourceId);
+        button.setOnClickListener(listener);
+        return button;
+    }
+
+    private void updateNavButtons() {
+        if (backBtn == null || forwardBtn == null || webView == null) return;
+        backBtn.setEnabled(webView.canGoBack());
+        backBtn.setAlpha(webView.canGoBack() ? 1f : 0.3f);
+        forwardBtn.setEnabled(webView.canGoForward());
+        forwardBtn.setAlpha(webView.canGoForward() ? 1f : 0.3f);
     }
 
     public class NotifyBridge {
