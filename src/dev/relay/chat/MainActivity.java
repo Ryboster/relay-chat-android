@@ -53,6 +53,8 @@ public class MainActivity extends Activity {
     private static final int MENU_UPDATE = 3;
     private static final int MENU_NOTIFICATIONS = 4;
     private static final int MENU_FORGET_CERT = 5;
+    private static final int MENU_TEST_NOTIFY = 6;
+    private static final int MENU_NOTIFY_SERVICE = 7;
 
     private static final String MARK_IN_APP =
             "document.documentElement.classList.add('in-app');";
@@ -84,6 +86,12 @@ public class MainActivity extends Activity {
 
         if (Build.VERSION.SDK_INT >= 33) {
             requestPermissions(new String[] { "android.permission.POST_NOTIFICATIONS" }, 1002);
+        }
+
+        // Native WS notifier — does not depend on WebView staying awake.
+        try {
+            RelayNotifyService.start(this);
+        } catch (Exception ignored) {
         }
 
         webView = findViewById(R.id.web);
@@ -378,7 +386,9 @@ public class MainActivity extends Activity {
         update.setIcon(R.drawable.ic_update);
         update.setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM);
         menu.add(0, MENU_NOTIFICATIONS, 3, "Notification settings");
-        menu.add(0, MENU_FORGET_CERT, 4, "Forget server certificate");
+        menu.add(0, MENU_TEST_NOTIFY, 4, "Test notification");
+        menu.add(0, MENU_NOTIFY_SERVICE, 5, "Restart alert service");
+        menu.add(0, MENU_FORGET_CERT, 6, "Forget server certificate");
         return true;
     }
 
@@ -398,6 +408,24 @@ public class MainActivity extends Activity {
                 Intent intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
                 intent.putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
                 startActivity(intent);
+                return true;
+            case MENU_TEST_NOTIFY:
+                try {
+                    RelayNotifyService.test(this);
+                    Toast.makeText(this, "Test notification sent", Toast.LENGTH_SHORT).show();
+                } catch (Exception e) {
+                    notifier.post("Relay Chat", "Test notification");
+                    Toast.makeText(this, "Posted local test", Toast.LENGTH_SHORT).show();
+                }
+                return true;
+            case MENU_NOTIFY_SERVICE:
+                try {
+                    RelayNotifyService.stop(this);
+                    RelayNotifyService.start(this);
+                    Toast.makeText(this, "Alert service restarted", Toast.LENGTH_SHORT).show();
+                } catch (Exception e) {
+                    Toast.makeText(this, "Could not restart service", Toast.LENGTH_SHORT).show();
+                }
                 return true;
             case MENU_FORGET_CERT:
                 prefs.edit().remove(KEY_CERT).apply();
@@ -455,6 +483,11 @@ public class MainActivity extends Activity {
             webView.resumeTimers();
             webView.onResume();
             webView.evaluateJavascript(JS_BG_FALSE, null);
+        }
+        // Ensure notifier is up after login cookies exist.
+        try {
+            RelayNotifyService.start(this);
+        } catch (Exception ignored) {
         }
     }
 

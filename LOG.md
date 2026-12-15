@@ -98,3 +98,10 @@
 - public/app.js: background check uses hidden OR `__relayAndroidBg` OR
   visibilityState.
 - versionCode 15 / versionName 2.11; pushed main + GitHub release v2.11.
+
+## 2026-12-15 (v2.12 native notify service)
+- WebView-based notifications cannot work when Android freezes the WebView in
+  background. Added RelayNotifyService: foreground service + Java-WebSocket
+  client to chat.blazejowski.co.uk/ws using portal session cookies.
+- Menu: Test notification, Restart alert service.
+- versionCode 16 / versionName 2.12. libs/Java-WebSocket.jar bundled.
