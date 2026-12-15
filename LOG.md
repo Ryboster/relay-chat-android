@@ -44,3 +44,12 @@
 
 ## 2026-12-15 (v2.1)
 - Bumped to versionCode 5 / versionName 2.1 and rebuilt the APK.
+
+## 2026-12-15 (v2.2 multi-service)
+- Reworked `MainActivity` from a single WebView into three tabs
+  (Portal, Chat, Agent) with a native bottom bar and per-tab saved state.
+- Subservices now load directly inside the app; cross-service links
+  switch tabs instead of opening the system browser, and a service that
+  bounces to the portal login shows it in the Portal tab.
+- Notification bridge accepts only trusted portal/service hosts.
+- Bumped to versionCode 6 / versionName 2.2 and rebuilt the APK.

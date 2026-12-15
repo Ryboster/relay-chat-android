@@ -52,15 +52,19 @@ may show a warning for an unknown developer - choose "Install anyway".
 
 ## Use
 
-1. Start the chat server on your computer: `cd .. && npm start`.
+1. Start the server on your computer: `cd .. && npm start`.
 2. Make sure the phone is on the same Wi-Fi network.
-3. Open the app. It defaults to `https://www.blazejowski.co.uk`.
-4. On first connection the app asks you to trust the server's self-signed
+3. Open the app. It has three tabs: **Portal**, **Chat** and **Agent**.
+4. Log in once on the Portal tab
+   (`https://www.blazejowski.co.uk`, token from `data/token`). The session
+   cookie is shared by all tabs.
+5. **Chat** and **Agent** load their subdomains directly inside the app.
+   Cross-service links switch tabs instead of opening the system browser.
+   If a service needs a login it jumps back to the Portal tab.
+6. On first connection to a self-signed host the app asks you to trust the
    certificate - compare the SHA-256 fingerprint with the one printed by the
    server. **Forget server certificate** in the ⋮ menu resets that decision.
-5. Enter the access token once (`cat data/token` on the server). It is stored on
-   the device until it is invalidated (lock icon clears it).
-6. If the address changed, use the ⋮ menu → **Change server**.
+7. If the address changed, use the ⋮ menu → **Change server**.
 
 The menu also has **Reload**. Everything in the web UI works: chats, files,
 markdown, presence, editing, etc. File attachments use the Android document
