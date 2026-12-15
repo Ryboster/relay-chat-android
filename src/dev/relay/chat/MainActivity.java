@@ -413,15 +413,6 @@ public class MainActivity extends Activity {
             return RelayNotifyService.isInstantEnabled(getApplicationContext());
         }
 
-        /** Chat page reports device name + IP so we never notify on own messages. */
-        @JavascriptInterface
-        public void setSelfIdentity(String name, String ip) {
-            RelayNotifyService.setSelfIdentity(
-                    getApplicationContext(),
-                    name == null ? "" : name,
-                    ip == null ? "" : ip);
-        }
-
         @JavascriptInterface
         public boolean isBackground() {
             return appInBackground;

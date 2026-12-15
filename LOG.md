@@ -150,3 +150,7 @@
 - Android stores self name/IP via setSelfIdentity; poller skips matches.
 - Web maybeNotify uses isOwnMessage(name or ip).
 - versionCode 24 / versionName 2.20.
+
+## 2026-12-15 (v2.21 revert own-message filter)
+- Reverted v2.20 own-message notification filtering (server + Android + web).
+- versionCode 25 / versionName 2.21.
