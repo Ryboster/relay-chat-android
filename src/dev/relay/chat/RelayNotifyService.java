@@ -47,6 +47,8 @@ public class RelayNotifyService extends Service {
     static final String KEY_POLL_MS = "poll_interval_ms";
     /** Portal top-bar "instant notifications" toggle (default on). */
     static final String KEY_INSTANT = "instant_notifications";
+    static final String KEY_SELF_NAME = "self_name";
+    static final String KEY_SELF_IP = "self_ip";
     static final long DEFAULT_POLL_MS = 3000L;
     private static final String KEY_SINCE = "notify_since_ts";
     private static final String KEY_SEEN = "notify_seen_ids";
@@ -205,12 +207,23 @@ public class RelayNotifyService extends Service {
 
         JSONObject json = new JSONObject(body);
         long serverTime = json.optLong("serverTime", System.currentTimeMillis());
+        // Server reports the poller's IP — keep it for own-message filtering.
+        String reportedSelf = json.optString("selfIp", "");
+        if (reportedSelf != null && !reportedSelf.isEmpty()) {
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                    .putString(KEY_SELF_IP, reportedSelf).apply();
+        }
         JSONArray arr = json.optJSONArray("messages");
         if (arr == null || arr.length() == 0) {
             if (serverTime > sinceTs) sinceTs = Math.max(sinceTs, serverTime - 1000L);
             persistState();
             return 0;
         }
+
+        SharedPreferences idPrefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        String selfName = idPrefs.getString(KEY_SELF_NAME, "");
+        String selfIpLocal = idPrefs.getString(KEY_SELF_IP, "");
+        if (selfIpLocal == null || selfIpLocal.isEmpty()) selfIpLocal = reportedSelf;
 
         int posted = 0;
         long maxTs = sinceTs;
@@ -222,6 +235,13 @@ public class RelayNotifyService extends Service {
             long ts = msg.optLong("ts", 0L);
             if (ts > maxTs) maxTs = ts;
             if (id.isEmpty() || seenIds.contains(id)) continue;
+
+            // Never alert on our own messages (name and/or IP).
+            String msgName = msg.optString("name", "");
+            String msgIp = msg.optString("ip", "");
+            if (selfName != null && !selfName.isEmpty() && selfName.equals(msgName)) continue;
+            if (selfIpLocal != null && !selfIpLocal.isEmpty() && selfIpLocal.equals(msgIp)) continue;
+
             seenIds.add(id);
             if (seenIds.size() > 400) {
                 seenIds.clear();
@@ -428,6 +448,17 @@ public class RelayNotifyService extends Service {
                 .edit()
                 .putString(KEY_TOKEN, token)
                 .apply();
+    }
+
+    public static void setSelfIdentity(Context ctx, String name, String ip) {
+        SharedPreferences.Editor ed = ctx.getSharedPreferences(PREFS, MODE_PRIVATE).edit();
+        if (name != null && !name.trim().isEmpty()) {
+            ed.putString(KEY_SELF_NAME, name.trim());
+        }
+        if (ip != null && !ip.trim().isEmpty()) {
+            ed.putString(KEY_SELF_IP, ip.trim());
+        }
+        ed.apply();
     }
 
     public static void setInstantEnabled(Context ctx, boolean enabled) {

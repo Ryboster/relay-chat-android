@@ -144,3 +144,9 @@
 - Portal top bar: Alerts on/off button, visible only in Android app (AndroidNotify).
 - Bridge setInstantNotifications / isInstantNotifications; prefs KEY_INSTANT.
 - versionCode 23 / versionName 2.19.
+
+## 2026-12-15 (v2.20 skip own-message alerts)
+- notify-poll omits messages whose ip == requester clientIp.
+- Android stores self name/IP via setSelfIdentity; poller skips matches.
+- Web maybeNotify uses isOwnMessage(name or ip).
+- versionCode 24 / versionName 2.20.
