@@ -77,3 +77,7 @@
   the portal, and the portal backgrounds the app instead of finishing it.
   Downloads send the session cookie. WebView cache clears once per upgrade.
   Updater and notifications are their own classes. Released with the APK.
+
+## 2026-12-15
+
+- v2.9: version bump and release of the current client. versionCode 13.
