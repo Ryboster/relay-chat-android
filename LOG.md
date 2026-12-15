@@ -87,3 +87,14 @@
 - v2.10: swipe right opens the Relay chat list, swipe right again closes it.
   A thin handle on the left does the same. Picking a chat opens it.
   versionCode 14.
+
+## 2026-12-15 (v2.11 notifications fix)
+- Root cause: `document.hidden` stays false in Android WebView when the app is
+  backgrounded, so `maybeNotify` never called the bridge.
+- MainActivity sets `window.__relayAndroidBg` from onPause/onStop/onResume and
+  keeps WebView timers running while paused.
+- MessageNotifier: new channel `messages_v2` with sound/vibration/lights;
+  posts on UI thread from the JS bridge.
+- public/app.js: background check uses hidden OR `__relayAndroidBg` OR
+  visibilityState.
+- versionCode 15 / versionName 2.11; pushed main + GitHub release v2.11.
