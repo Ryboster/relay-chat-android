@@ -105,3 +105,11 @@
   client to chat.blazejowski.co.uk/ws using portal session cookies.
 - Menu: Test notification, Restart alert service.
 - versionCode 16 / versionName 2.12. libs/Java-WebSocket.jar bundled.
+
+## 2026-12-15 (v2.13 Samsung A13 crash fix)
+- Startup crash on Galaxy S22 Ultra (Android 13): FGS started before WebView /
+  CookieManager init, and before notification permission.
+- Defer service start until after WebView + 800ms; request POST_NOTIFICATIONS
+  first; startForeground immediately in onStartCommand; cookie access try/catch;
+  drop foregroundServiceType dataSync on API 33.
+- versionCode 17 / versionName 2.13.

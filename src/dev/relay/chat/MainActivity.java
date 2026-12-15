@@ -84,19 +84,15 @@ public class MainActivity extends Activity {
         updater = new AppUpdater(this);
         setContentView(R.layout.activity_main);
 
-        if (Build.VERSION.SDK_INT >= 33) {
-            requestPermissions(new String[] { "android.permission.POST_NOTIFICATIONS" }, 1002);
-        }
-
-        // Native WS notifier — does not depend on WebView staying awake.
-        try {
-            RelayNotifyService.start(this);
-        } catch (Exception ignored) {
-        }
-
         webView = findViewById(R.id.web);
         progress = findViewById(R.id.progress);
         configureWebView(webView);
+        // Touch CookieManager only after WebView exists (Samsung crash otherwise).
+        try {
+            CookieManager.getInstance().setAcceptCookie(true);
+            CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
+        } catch (Exception ignored) {
+        }
         chatFold = new ChatFold(this, webView);
         clearCacheAfterUpgrade();
 
@@ -104,6 +100,39 @@ public class MainActivity extends Activity {
             webView.restoreState(savedInstanceState);
         } else {
             webView.loadUrl(portalUrl());
+        }
+
+        // Request notification permission first; start FGS after grant / or immediately on older APIs.
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[] { "android.permission.POST_NOTIFICATIONS" }, 1002);
+            } else {
+                scheduleNotifyService();
+            }
+        } else {
+            scheduleNotifyService();
+        }
+    }
+
+    private void scheduleNotifyService() {
+        // Defer so Activity is fully resumed (Android 13 FGS-from-bg rules / Samsung).
+        webView.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    RelayNotifyService.start(MainActivity.this);
+                } catch (Exception ignored) {
+                }
+            }
+        }, 800);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == 1002) {
+            scheduleNotifyService();
         }
     }
 
@@ -484,11 +513,7 @@ public class MainActivity extends Activity {
             webView.onResume();
             webView.evaluateJavascript(JS_BG_FALSE, null);
         }
-        // Ensure notifier is up after login cookies exist.
-        try {
-            RelayNotifyService.start(this);
-        } catch (Exception ignored) {
-        }
+        scheduleNotifyService();
     }
 
     @Override
