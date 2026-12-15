@@ -387,6 +387,32 @@ public class MainActivity extends Activity {
             });
         }
 
+        /** Portal top-bar toggle (Android app only). */
+        @JavascriptInterface
+        public void setInstantNotifications(boolean enabled) {
+            RelayNotifyService.setInstantEnabled(getApplicationContext(), enabled);
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    if (enabled) scheduleNotifyService();
+                    else {
+                        try {
+                            RelayNotifyService.stop(MainActivity.this);
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    Toast.makeText(MainActivity.this,
+                            enabled ? "Instant alerts on" : "Instant alerts off",
+                            Toast.LENGTH_SHORT).show();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public boolean isInstantNotifications() {
+            return RelayNotifyService.isInstantEnabled(getApplicationContext());
+        }
+
         @JavascriptInterface
         public boolean isBackground() {
             return appInBackground;

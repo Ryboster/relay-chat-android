@@ -45,6 +45,8 @@ public class RelayNotifyService extends Service {
     static final String KEY_URL = "server_url";
     static final String KEY_TOKEN = "access_token";
     static final String KEY_POLL_MS = "poll_interval_ms";
+    /** Portal top-bar "instant notifications" toggle (default on). */
+    static final String KEY_INSTANT = "instant_notifications";
     static final long DEFAULT_POLL_MS = 3000L;
     private static final String KEY_SINCE = "notify_since_ts";
     private static final String KEY_SEEN = "notify_seen_ids";
@@ -104,6 +106,13 @@ public class RelayNotifyService extends Service {
         }
         if (ACTION_RESTART.equals(action)) {
             stopWorking();
+        }
+
+        if (!isInstantEnabled(this)) {
+            stopWorking();
+            stopForeground(true);
+            stopSelf();
+            return START_NOT_STICKY;
         }
 
         if (!canPostNotifications()) {
@@ -421,8 +430,23 @@ public class RelayNotifyService extends Service {
                 .apply();
     }
 
+    public static void setInstantEnabled(Context ctx, boolean enabled) {
+        ctx.getSharedPreferences(PREFS, MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_INSTANT, enabled)
+                .apply();
+        if (enabled) start(ctx);
+        else stop(ctx);
+    }
+
+    public static boolean isInstantEnabled(Context ctx) {
+        return ctx.getSharedPreferences(PREFS, MODE_PRIVATE)
+                .getBoolean(KEY_INSTANT, true);
+    }
+
     public static void start(Context ctx) {
         try {
+            if (!isInstantEnabled(ctx)) return;
             Intent i = new Intent(ctx, RelayNotifyService.class);
             i.setAction(ACTION_START);
             if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i);

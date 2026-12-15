@@ -139,3 +139,8 @@
 - Restored silent static foreground keep-alive (IMPORTANCE_LOW, never updated).
 - HTTPS poll + Bearer token + Settings interval unchanged.
 - versionCode 22 / versionName 2.18.
+
+## 2026-12-15 (v2.19 portal instant-alerts toggle)
+- Portal top bar: Alerts on/off button, visible only in Android app (AndroidNotify).
+- Bridge setInstantNotifications / isInstantNotifications; prefs KEY_INSTANT.
+- versionCode 23 / versionName 2.19.
