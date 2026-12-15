@@ -70,3 +70,10 @@
   links open the browser.
 - Cookie jar flush and third-party cookies retained for session
   persistence. Bumped to versionCode 8 / versionName 2.4 and rebuilt.
+
+## 2026-12-15
+- v2.8: rewrote the shell. Back is handled in the activity (dispatchKeyEvent
+  plus onBackPressed), predictive back is disabled, a subservice returns to
+  the portal, and the portal backgrounds the app instead of finishing it.
+  Downloads send the session cookie. WebView cache clears once per upgrade.
+  Updater and notifications are their own classes. Released with the APK.
