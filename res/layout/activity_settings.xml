@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#0D1014"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Settings"
+            android:textColor="#E8EDF2"
+            android:textSize="22sp"
+            android:textStyle="bold"
+            android:paddingBottom="16dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Message check interval"
+            android:textColor="#E8EDF2"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="How often the app asks the server for new messages while in the background (HTTPS only)."
+            android:textColor="#8D9A90"
+            android:textSize="13sp"
+            android:paddingTop="4dp"
+            android:paddingBottom="10dp" />
+
+        <Spinner
+            android:id="@+id/poll_interval"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:background="#1C2420"
+            android:padding="8dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Android requires a quiet ongoing notice for reliable background checks. Message alerts use a separate channel."
+            android:textColor="#6a7a70"
+            android:textSize="12sp"
+            android:paddingTop="20dp"
+            android:paddingBottom="12dp" />
+
+        <Button
+            android:id="@+id/btn_save"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Save"
+            android:textAllCaps="false"
+            android:backgroundTint="#2DD4BF"
+            android:textColor="#0D1014" />
+
+        <Button
+            android:id="@+id/btn_test"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="Test message alert"
+            android:textAllCaps="false"
+            android:backgroundTint="#1C2420"
+            android:textColor="#E8EDF2" />
+
+        <Button
+            android:id="@+id/btn_notif_settings"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="System notification settings"
+            android:textAllCaps="false"
+            android:backgroundTint="#1C2420"
+            android:textColor="#E8EDF2" />
+    </LinearLayout>
+</ScrollView>

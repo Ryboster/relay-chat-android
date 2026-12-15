@@ -55,6 +55,7 @@ public class MainActivity extends Activity {
     private static final int MENU_FORGET_CERT = 5;
     private static final int MENU_TEST_NOTIFY = 6;
     private static final int MENU_NOTIFY_SERVICE = 7;
+    private static final int MENU_SETTINGS = 8;
 
     private static final String MARK_IN_APP =
             "document.documentElement.classList.add('in-app');";
@@ -433,10 +434,11 @@ public class MainActivity extends Activity {
         MenuItem update = menu.add(0, MENU_UPDATE, 2, "Update app");
         update.setIcon(R.drawable.ic_update);
         update.setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM);
-        menu.add(0, MENU_NOTIFICATIONS, 3, "Notification settings");
-        menu.add(0, MENU_TEST_NOTIFY, 4, "Test notification");
-        menu.add(0, MENU_NOTIFY_SERVICE, 5, "Restart alert service");
-        menu.add(0, MENU_FORGET_CERT, 6, "Forget server certificate");
+        menu.add(0, MENU_SETTINGS, 3, "Settings");
+        menu.add(0, MENU_NOTIFICATIONS, 4, "System notification settings");
+        menu.add(0, MENU_TEST_NOTIFY, 5, "Test notification");
+        menu.add(0, MENU_NOTIFY_SERVICE, 6, "Restart alert service");
+        menu.add(0, MENU_FORGET_CERT, 7, "Forget server certificate");
         return true;
     }
 
@@ -451,6 +453,9 @@ public class MainActivity extends Activity {
                 return true;
             case MENU_UPDATE:
                 updater.check();
+                return true;
+            case MENU_SETTINGS:
+                startActivity(new Intent(this, SettingsActivity.class));
                 return true;
             case MENU_NOTIFICATIONS:
                 Intent intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);

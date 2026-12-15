@@ -31,23 +31,27 @@ import java.util.Set;
 import javax.net.ssl.HttpsURLConnection;
 
 /**
- * Background poller (every 3s). HTTPS only. Authenticates with the portal
- * access token via Authorization: Bearer over TLS — never HTTP, never query string.
+ * Background HTTPS poller. Authenticates with Bearer access token over TLS only.
+ * Uses a minimal, non-updating system foreground notice (Android requirement);
+ * real message alerts use the separate "Chat messages" channel.
  */
 public class RelayNotifyService extends Service {
     public static final String ACTION_START = "dev.relay.chat.NOTIFY_START";
     public static final String ACTION_STOP = "dev.relay.chat.NOTIFY_STOP";
     public static final String ACTION_TEST = "dev.relay.chat.NOTIFY_TEST";
+    public static final String ACTION_RESTART = "dev.relay.chat.NOTIFY_RESTART";
 
     static final String PREFS = "relay";
     static final String KEY_URL = "server_url";
     static final String KEY_TOKEN = "access_token";
+    static final String KEY_POLL_MS = "poll_interval_ms";
+    static final long DEFAULT_POLL_MS = 3000L;
     private static final String KEY_SINCE = "notify_since_ts";
     private static final String KEY_SEEN = "notify_seen_ids";
     private static final String DEFAULT_URL = "https://www.blazejowski.co.uk";
-    private static final String FG_CHANNEL = "relay_keepalive";
+    /** Quiet channel — not the message-alert channel. */
+    private static final String FG_CHANNEL = "relay_service_quiet";
     private static final int FG_ID = 42;
-    private static final long POLL_MS = 3000L;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private MessageNotifier notifier;
@@ -56,17 +60,7 @@ public class RelayNotifyService extends Service {
     private Thread worker;
     private final Set<String> seenIds = new HashSet<String>();
     private long sinceTs;
-    private volatile String statusText = "Starting…";
-
-    private final Runnable fgUpdater = new Runnable() {
-        @Override
-        public void run() {
-            try {
-                startAsForeground("Relay Chat", statusText);
-            } catch (Throwable ignored) {
-            }
-        }
-    };
+    private boolean fgShown;
 
     @Override
     public void onCreate() {
@@ -90,8 +84,9 @@ public class RelayNotifyService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        // Enter foreground once with a static, non-debug notice.
         try {
-            startAsForeground("Relay Chat", statusText);
+            ensureForegroundOnce();
         } catch (Throwable t) {
             stopSelf();
             return START_NOT_STICKY;
@@ -101,18 +96,20 @@ public class RelayNotifyService extends Service {
         if (ACTION_STOP.equals(action)) {
             stopWorking();
             stopForeground(true);
+            fgShown = false;
             stopSelf();
             return START_NOT_STICKY;
         }
         if (ACTION_TEST.equals(action)) {
             if (notifier != null) {
-                notifier.post("Relay Chat", "Test notification — background poller is alive.");
+                notifier.post("Relay Chat", "Test notification — message alerts work.");
             }
+        }
+        if (ACTION_RESTART.equals(action)) {
+            stopWorking();
         }
 
         if (!canPostNotifications()) {
-            statusText = "Enable notifications in settings";
-            handler.post(fgUpdater);
             return START_STICKY;
         }
 
@@ -131,11 +128,16 @@ public class RelayNotifyService extends Service {
         super.onDestroy();
     }
 
+    private long pollIntervalMs() {
+        long ms = getSharedPreferences(PREFS, MODE_PRIVATE).getLong(KEY_POLL_MS, DEFAULT_POLL_MS);
+        if (ms < 2000L) ms = 2000L;
+        if (ms > 600000L) ms = 600000L;
+        return ms;
+    }
+
     private void startWorking() {
         running = true;
         acquireWake();
-        statusText = "Polling every 3s (HTTPS)…";
-        handler.post(fgUpdater);
         if (worker != null && worker.isAlive()) return;
         worker = new Thread(new Runnable() {
             @Override
@@ -164,25 +166,16 @@ public class RelayNotifyService extends Service {
         int failStreak = 0;
         while (running && !Thread.currentThread().isInterrupted()) {
             try {
-                int n = pollOnce();
+                pollOnce();
                 failStreak = 0;
-                statusText = n > 0 ? ("Alerts on · last +" + n) : "Polling · HTTPS · up to date";
-                handler.post(fgUpdater);
                 renewWake();
             } catch (Throwable t) {
                 failStreak++;
-                String msg = t.getMessage() == null ? "error" : t.getMessage();
-                if (msg.contains("401") || msg.contains("403") || msg.contains("no token")) {
-                    statusText = "Log in once (need access token)";
-                } else {
-                    statusText = "Poll retry · " + msg;
-                }
-                handler.post(fgUpdater);
             }
             try {
-                long sleep = POLL_MS;
+                long sleep = pollIntervalMs();
                 if (failStreak > 0) {
-                    sleep = Math.min(POLL_MS * (1L << Math.min(failStreak, 4)), 30000L);
+                    sleep = Math.min(sleep * (1L << Math.min(failStreak, 3)), 60000L);
                 }
                 Thread.sleep(sleep);
             } catch (InterruptedException e) {
@@ -198,22 +191,12 @@ public class RelayNotifyService extends Service {
         }
         String url = httpsPollUrl(sinceTs);
         HttpsURLConnection conn = openHttps(url, token);
-        int code;
-        try {
-            code = conn.getResponseCode();
-        } catch (Exception e) {
-            conn.disconnect();
-            throw e;
-        }
+        int code = conn.getResponseCode();
         InputStream in = code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream();
         String body = readAll(in);
         conn.disconnect();
-        if (code == 401 || code == 403) {
-            throw new RuntimeException("HTTP " + code);
-        }
-        if (code < 200 || code >= 300) {
-            throw new RuntimeException("HTTP " + code);
-        }
+        if (code == 401 || code == 403) throw new RuntimeException("HTTP " + code);
+        if (code < 200 || code >= 300) throw new RuntimeException("HTTP " + code);
 
         JSONObject json = new JSONObject(body);
         long serverTime = json.optLong("serverTime", System.currentTimeMillis());
@@ -289,7 +272,6 @@ public class RelayNotifyService extends Service {
         }
     }
 
-    /** HTTPS only. Rejects anything that is not https:// */
     private String httpsPollUrl(long since) {
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         String portal = prefs.getString(KEY_URL, DEFAULT_URL);
@@ -305,7 +287,6 @@ public class RelayNotifyService extends Service {
         String host = u.getHost();
         if (host == null || host.isEmpty()) host = "www.blazejowski.co.uk";
         String root = host.toLowerCase().startsWith("www.") ? host.substring(4) : host;
-        // Always HTTPS. Token goes in Authorization header, never in the URL.
         return "https://chat." + root + "/api/notify-poll?since=" + since;
     }
 
@@ -320,11 +301,10 @@ public class RelayNotifyService extends Service {
         HttpsURLConnection conn = (HttpsURLConnection) url.openConnection();
         conn.setConnectTimeout(10000);
         conn.setReadTimeout(10000);
-        conn.setInstanceFollowRedirects(false); // never follow to http://
+        conn.setInstanceFollowRedirects(false);
         conn.setRequestMethod("GET");
         conn.setRequestProperty("Accept", "application/json");
-        conn.setRequestProperty("User-Agent", "RelayAndroidPoll/2.14");
-        // Token only on TLS request headers — never query string, never HTTP.
+        conn.setRequestProperty("User-Agent", "RelayAndroidPoll/2.16");
         conn.setRequestProperty("Authorization", "Bearer " + token);
         return conn;
     }
@@ -363,7 +343,11 @@ public class RelayNotifyService extends Service {
                 == PackageManager.PERMISSION_GRANTED;
     }
 
-    private void startAsForeground(String title, String text) {
+    /** Static FGS notice — set once, never spammed with debug status text. */
+    private void ensureForegroundOnce() {
+        if (fgShown) {
+            // Still required to call startForeground if restarted as FGS.
+        }
         Intent open = new Intent(this, MainActivity.class);
         open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP
                 | Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -371,30 +355,38 @@ public class RelayNotifyService extends Service {
                 this, 1, open,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Notification n = new Notification.Builder(this, FG_CHANNEL)
-                .setContentTitle(title)
-                .setContentText(text)
+                .setContentTitle("Relay Chat")
+                .setContentText("Running in background")
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentIntent(pi)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setCategory(Notification.CATEGORY_SERVICE)
+                .setPriority(Notification.PRIORITY_MIN)
                 .build();
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(FG_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
         } else {
             startForeground(FG_ID, n);
         }
+        fgShown = true;
     }
 
     private void ensureFgChannel() {
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (nm == null) return;
+        // Remove old noisy debug channels if present.
+        try {
+            nm.deleteNotificationChannel("relay_keepalive");
+        } catch (Throwable ignored) {
+        }
         NotificationChannel ch = new NotificationChannel(
-                FG_CHANNEL, "Background connection", NotificationManager.IMPORTANCE_MIN);
-        ch.setDescription("Silent status while Relay polls over HTTPS");
+                FG_CHANNEL, "Background service", NotificationManager.IMPORTANCE_MIN);
+        ch.setDescription("Required by Android so Relay can check for messages in the background. You can minimize or hide this channel in system settings.");
         ch.setShowBadge(false);
         ch.setSound(null, null);
         ch.enableVibration(false);
+        ch.setLockscreenVisibility(Notification.VISIBILITY_SECRET);
         nm.createNotificationChannel(ch);
     }
 
@@ -412,11 +404,8 @@ public class RelayNotifyService extends Service {
 
     private void renewWake() {
         try {
-            if (wakeLock != null && wakeLock.isHeld()) {
-                wakeLock.acquire(15 * 60 * 1000L);
-            } else {
-                acquireWake();
-            }
+            if (wakeLock != null && wakeLock.isHeld()) wakeLock.acquire(15 * 60 * 1000L);
+            else acquireWake();
         } catch (Throwable ignored) {
         }
     }
@@ -454,6 +443,16 @@ public class RelayNotifyService extends Service {
             Intent i = new Intent(ctx, RelayNotifyService.class);
             i.setAction(ACTION_STOP);
             ctx.startService(i);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static void restart(Context ctx) {
+        try {
+            Intent i = new Intent(ctx, RelayNotifyService.class);
+            i.setAction(ACTION_RESTART);
+            if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i);
+            else ctx.startService(i);
         } catch (Throwable ignored) {
         }
     }

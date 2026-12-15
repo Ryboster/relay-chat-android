@@ -120,3 +120,10 @@
   Authorization: Bearer (never HTTP, never query string).
 - Portal accepts Bearer for proxied hosts; web-chat accepts Bearer in portal-only.
 - versionCode 19 / versionName 2.15.
+
+## 2026-12-15 (v2.16 settings + quiet FGS)
+- Removed constantly updating debug status notification text.
+- FGS notice is static/min-importance ("Running in background") — Android still
+  requires one for reliable background work; message alerts stay on messages_v2.
+- SettingsActivity: poll interval 3s–2m; menu entry Settings.
+- versionCode 20 / versionName 2.16.
