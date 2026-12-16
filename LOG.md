@@ -1,6 +1,7 @@
 # Log
 
 ## 2026-12-16
+- v2.26: stacked panels can be closed. Opposite swipe or a second swipe dismisses the open panel; opening one closes the other.
 - v2.25: swipe-left on Agent Webchat opens the System panel.
 - v2.24: swipe-right chat fold also on Agent Webchat (`agent.`). Lists `/api/sessions` and opens via `__agentSelectSession`. Still not on portal/markdown. No handle.
 - v2.23: swipe-right chat fold only on Relay Chat (`chat.` host). Removed the left visual handle. Portal / agent / markdown do not get the fold.

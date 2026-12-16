@@ -118,13 +118,20 @@ final class ChatFold {
                 tracking = false;
                 if (Math.abs(dx) > dp(64) && Math.abs(dx) > Math.abs(dy) * 1.3f) {
                     if (dx > 0) {
+                        if (open) {
+                            setOpen(false);
+                            return true;
+                        }
+                        js("window.__agentCloseSystem&&window.__agentCloseSystem()");
                         toggle();
                         return true;
                     }
+                    if (open) {
+                        setOpen(false);
+                        return true;
+                    }
                     if ("agent".equals(foldKind(webView.getUrl()))) {
-                        webView.evaluateJavascript(
-                                "(function(){if(window.__agentOpenSystem){window.__agentOpenSystem();return 'ok'}return 'no'})()",
-                                null);
+                        js("window.__agentToggleSystem&&window.__agentToggleSystem()");
                         return true;
                     }
                 }
@@ -220,6 +227,10 @@ final class ChatFold {
         } else if (page.startsWith("https://")) {
             webView.loadUrl(page);
         }
+    }
+
+    private void js(String code) {
+        webView.evaluateJavascript("(function(){" + code + ";return 1})()", null);
     }
 
     private void injectSelect(int attempt) {
