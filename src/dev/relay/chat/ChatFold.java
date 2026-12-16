@@ -22,8 +22,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Left chat list for Relay Chat only. Swipe right on that host to open/close.
- * Not used on portal, agent webchat, markdown, etc.
+ * Swipe-right chat list for services that have chats:
+ * Relay Chat (chat.*) and Agent Webchat (agent.*). Not portal/markdown.
  */
 final class ChatFold {
     private final Activity activity;
@@ -66,7 +66,7 @@ final class ChatFold {
     }
 
     void onPageFinished(String url) {
-        setEnabled(isChatHost(url));
+        setEnabled(foldKind(url) != null);
         if (pendingId == null || !enabled) return;
         injectSelect(0);
     }
@@ -135,9 +135,10 @@ final class ChatFold {
         status.setVisibility(View.VISIBLE);
         status.setText("Loading chats…");
         list.setVisibility(View.GONE);
+        final String kind = foldKind(webView.getUrl());
         new Thread(() -> {
             try {
-                List<Chat> found = fetch();
+                List<Chat> found = fetch(kind);
                 activity.runOnUiThread(() -> show(found, found.isEmpty() ? "No chats yet." : null));
             } catch (Exception e) {
                 activity.runOnUiThread(() -> show(new ArrayList<>(), "Could not load chats. Sign in on the portal first."));
@@ -158,9 +159,13 @@ final class ChatFold {
         list.setVisibility(chats.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
-    private List<Chat> fetch() throws Exception {
-        String api = chatOrigin() + "/api/chats";
+    private List<Chat> fetch(String kind) throws Exception {
+        if (kind == null) return new ArrayList<>();
+        String origin = originFor(kind);
+        String api = "agent".equals(kind) ? origin + "/api/sessions" : origin + "/api/chats";
+        if (!api.startsWith("https://")) throw new Exception("HTTPS required");
         HttpURLConnection conn = (HttpURLConnection) new URL(api).openConnection();
+        conn.setInstanceFollowRedirects(false);
         conn.setConnectTimeout(8000);
         conn.setReadTimeout(8000);
         conn.setRequestProperty("Accept", "application/json");
@@ -171,7 +176,8 @@ final class ChatFold {
         String body = read(in);
         conn.disconnect();
         if (code == 401 || code == 403) throw new Exception("unauthorized");
-        JSONArray array = new JSONObject(body).optJSONArray("chats");
+        JSONObject json = new JSONObject(body);
+        JSONArray array = json.optJSONArray("agent".equals(kind) ? "sessions" : "chats");
         List<Chat> found = new ArrayList<>();
         if (array == null) return found;
         for (int i = 0; i < array.length(); i++) {
@@ -179,7 +185,8 @@ final class ChatFold {
             if (item == null) continue;
             Chat chat = new Chat();
             chat.id = item.optString("id", "");
-            chat.name = item.optString("name", "Chat");
+            chat.name = item.optString("title", item.optString("name", "Chat"));
+            if (chat.name == null || chat.name.isEmpty()) chat.name = "Untitled";
             if (!chat.id.isEmpty()) found.add(chat);
         }
         return found;
@@ -197,11 +204,12 @@ final class ChatFold {
     private void select(Chat chat) {
         pendingId = chat.id;
         setOpen(false);
-        String page = chatOrigin() + "/";
+        String kind = foldKind(webView.getUrl());
+        String page = originFor(kind) + "/";
         String host = hostOf(webView.getUrl());
         if (host != null && host.equalsIgnoreCase(hostOf(page))) {
             injectSelect(0);
-        } else {
+        } else if (page.startsWith("https://")) {
             webView.loadUrl(page);
         }
     }
@@ -209,10 +217,12 @@ final class ChatFold {
     private void injectSelect(int attempt) {
         String id = pendingId;
         if (id == null) return;
+        String kind = foldKind(webView.getUrl());
+        String hook = "agent".equals(kind) ? "__agentSelectSession" : "__relaySelectChat";
         String js = "(function(){"
                 + "var id=" + jsString(id) + ";"
-                + "try{localStorage.setItem('relay-chat', id);}catch(e){}"
-                + "if(window.__relaySelectChat){window.__relaySelectChat(id);return 'ok';}"
+                + "var fn=window." + hook + ";"
+                + "if(typeof fn==='function'){fn(id);return 'ok';}"
                 + "return 'wait';"
                 + "})()";
         webView.evaluateJavascript(js, value -> {
@@ -224,24 +234,36 @@ final class ChatFold {
         });
     }
 
-    private String chatOrigin() {
+    private String foldKind(String url) {
+        String host = hostOf(url);
+        if (host == null) return null;
+        String lower = host.toLowerCase();
+        String root = domainRoot();
+        if (lower.equals("chat." + root) || lower.startsWith("chat.")) return "relay";
+        if (lower.equals("agent." + root) || lower.startsWith("agent.")) return "agent";
+        return null;
+    }
+
+    private String originFor(String kind) {
+        String root = domainRoot();
+        if ("agent".equals(kind)) return "https://agent." + root;
+        return "https://chat." + root;
+    }
+
+    private String domainRoot() {
         Uri portal = Uri.parse(prefsUrl());
         String host = portal.getHost();
-        if (host == null) return "https://chat.blazejowski.co.uk";
+        if (host == null || host.isEmpty()) return "blazejowski.co.uk";
         String lower = host.toLowerCase();
-        if (lower.startsWith("chat.")) return "https://" + host;
-        String root = lower.startsWith("www.") ? host.substring(4) : host;
-        return "https://chat." + root;
+        if (lower.startsWith("www.")) return host.substring(4);
+        if (lower.startsWith("chat.")) return host.substring(5);
+        if (lower.startsWith("agent.")) return host.substring(6);
+        return host;
     }
 
     private String prefsUrl() {
         return activity.getSharedPreferences("relay", Activity.MODE_PRIVATE)
                 .getString("server_url", "https://www.blazejowski.co.uk");
-    }
-
-    private boolean isChatHost(String url) {
-        String host = hostOf(url);
-        return host != null && host.equalsIgnoreCase(hostOf(chatOrigin()));
     }
 
     private static String hostOf(String url) {

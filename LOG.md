@@ -1,6 +1,7 @@
 # Log
 
 ## 2026-12-16
+- v2.24: swipe-right chat fold also on Agent Webchat (`agent.`). Lists `/api/sessions` and opens via `__agentSelectSession`. Still not on portal/markdown. No handle.
 - v2.23: swipe-right chat fold only on Relay Chat (`chat.` host). Removed the left visual handle. Portal / agent / markdown do not get the fold.
 - v2.22: never send the access token over HTTP. Server URLs are forced to https://; WebView http links rewrite to https; chat origin is always https.
 
