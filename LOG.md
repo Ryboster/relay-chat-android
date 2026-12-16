@@ -1,5 +1,9 @@
 # Log
 
+## 2026-12-16
+- v2.23: swipe-right chat fold only on Relay Chat (`chat.` host). Removed the left visual handle. Portal / agent / markdown do not get the fold.
+- v2.22: never send the access token over HTTP. Server URLs are forced to https://; WebView http links rewrite to https; chat origin is always https.
+
 ## 2026-12-14
 - Created Android client project for the Relay web chat.
 - Installed Android SDK command-line tools, platform android-33 and

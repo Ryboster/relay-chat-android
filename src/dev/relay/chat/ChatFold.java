@@ -22,19 +22,19 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Left chat list. A right swipe opens it, and another right swipe closes it.
- * Relay chats only.
+ * Left chat list for Relay Chat only. Swipe right on that host to open/close.
+ * Not used on portal, agent webchat, markdown, etc.
  */
 final class ChatFold {
     private final Activity activity;
     private final WebView webView;
     private final FrameLayout overlay;
     private final View sheet;
-    private final View handle;
     private final ListView list;
     private final TextView status;
     private final List<Chat> chats = new ArrayList<>();
     private boolean open;
+    private boolean enabled;
     private String pendingId;
     private float downX;
     private float downY;
@@ -45,12 +45,10 @@ final class ChatFold {
         this.webView = webView;
         overlay = activity.findViewById(R.id.chat_fold);
         sheet = activity.findViewById(R.id.chat_fold_sheet);
-        handle = activity.findViewById(R.id.chat_fold_handle);
         list = activity.findViewById(R.id.chat_fold_list);
         status = activity.findViewById(R.id.chat_fold_status);
         View scrim = activity.findViewById(R.id.chat_fold_scrim);
 
-        handle.setOnClickListener(v -> toggle());
         scrim.setOnClickListener(v -> setOpen(false));
         list.setOnItemClickListener((parent, view, position, id) -> {
             if (position >= 0 && position < chats.size()) select(chats.get(position));
@@ -58,7 +56,7 @@ final class ChatFold {
         watch(webView);
         watch(sheet);
         watch(scrim);
-        watch(handle);
+        setEnabled(false);
     }
 
     boolean consumeBack() {
@@ -68,19 +66,29 @@ final class ChatFold {
     }
 
     void onPageFinished(String url) {
-        if (pendingId == null || !isChatHost(url)) return;
+        setEnabled(isChatHost(url));
+        if (pendingId == null || !enabled) return;
         injectSelect(0);
     }
 
+    private void setEnabled(boolean on) {
+        enabled = on;
+        if (!on) {
+            open = false;
+            overlay.setVisibility(View.GONE);
+        }
+    }
+
     private void toggle() {
+        if (!enabled) return;
         setOpen(!open);
     }
 
     private void setOpen(boolean next) {
+        if (!enabled && next) return;
         open = next;
         if (next) {
             overlay.setVisibility(View.VISIBLE);
-            handle.setVisibility(View.GONE);
             sheet.setTranslationX(-sheetWidth());
             sheet.post(() -> sheet.animate().translationX(0).setDuration(180).start());
             load();
@@ -88,7 +96,6 @@ final class ChatFold {
         }
         sheet.animate().translationX(-sheetWidth()).setDuration(160).withEndAction(() -> {
             overlay.setVisibility(View.GONE);
-            handle.setVisibility(View.VISIBLE);
         }).start();
     }
 
@@ -100,6 +107,7 @@ final class ChatFold {
 
     private void watch(View view) {
         view.setOnTouchListener((v, event) -> {
+            if (!enabled) return false;
             if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
                 downX = event.getX();
                 downY = event.getY();
@@ -219,12 +227,11 @@ final class ChatFold {
     private String chatOrigin() {
         Uri portal = Uri.parse(prefsUrl());
         String host = portal.getHost();
-        String scheme = portal.getScheme() == null ? "https" : portal.getScheme();
         if (host == null) return "https://chat.blazejowski.co.uk";
         String lower = host.toLowerCase();
-        if (lower.startsWith("chat.")) return scheme + "://" + host;
+        if (lower.startsWith("chat.")) return "https://" + host;
         String root = lower.startsWith("www.") ? host.substring(4) : host;
-        return scheme + "://chat." + root;
+        return "https://chat." + root;
     }
 
     private String prefsUrl() {

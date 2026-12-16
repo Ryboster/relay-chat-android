@@ -19,18 +19,6 @@
         android:progressBackgroundTint="#00000000"
         android:visibility="gone" />
 
-    <TextView
-        android:id="@+id/chat_fold_handle"
-        android:layout_width="22dp"
-        android:layout_height="64dp"
-        android:layout_gravity="center_vertical|start"
-        android:background="#1C2420"
-        android:gravity="center"
-        android:text="›"
-        android:textColor="#2DD4BF"
-        android:textSize="20sp"
-        android:contentDescription="Chats" />
-
     <FrameLayout
         android:id="@+id/chat_fold"
         android:layout_width="match_parent"

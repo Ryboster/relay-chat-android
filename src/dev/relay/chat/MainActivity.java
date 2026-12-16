@@ -179,7 +179,11 @@ public class MainActivity extends Activity {
     }
 
     private String portalUrl() {
-        return prefs.getString(KEY_URL, DEFAULT_URL);
+        String url = prefs.getString(KEY_URL, DEFAULT_URL);
+        if (url == null || url.isEmpty()) url = DEFAULT_URL;
+        if (url.regionMatches(true, 0, "http://", 0, 7)) url = "https://" + url.substring(7);
+        if (!url.regionMatches(true, 0, "https://", 0, 8)) url = "https://" + url;
+        return url;
     }
 
     private String portalHost() {
@@ -257,6 +261,7 @@ public class MainActivity extends Activity {
         public void onPageStarted(WebView view, String url, Bitmap favicon) {
             currentUrl = url == null ? "" : url;
             progress.setVisibility(ProgressBar.VISIBLE);
+            if (chatFold != null) chatFold.onPageFinished(url);
         }
 
         @Override
@@ -287,7 +292,12 @@ public class MainActivity extends Activity {
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             Uri uri = request.getUrl();
             String scheme = uri.getScheme();
-            boolean web = "http".equals(scheme) || "https".equals(scheme);
+            if ("http".equals(scheme)) {
+                Uri httpsUri = uri.buildUpon().scheme("https").build();
+                view.loadUrl(httpsUri.toString());
+                return true;
+            }
+            boolean web = "https".equals(scheme);
             if (web && isInternalHost(uri.getHost())) return false;
             try {
                 startActivity(new Intent(Intent.ACTION_VIEW, uri));
@@ -526,7 +536,10 @@ public class MainActivity extends Activity {
                 .setPositiveButton("Connect", (d, w) -> {
                     String url = input.getText().toString().trim();
                     if (url.isEmpty()) return;
-                    if (!url.startsWith("http://") && !url.startsWith("https://")) url = "https://" + url;
+                    if (url.regionMatches(true, 0, "http://", 0, 7)) {
+                        url = "https://" + url.substring(7);
+                    }
+                    if (!url.regionMatches(true, 0, "https://", 0, 8)) url = "https://" + url;
                     prefs.edit().putString(KEY_URL, url).apply();
                     returningToPortal = true;
                     webView.loadUrl(url);
