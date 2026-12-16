@@ -116,9 +116,17 @@ final class ChatFold {
                 float dx = event.getX() - downX;
                 float dy = event.getY() - downY;
                 tracking = false;
-                if (dx > dp(64) && Math.abs(dx) > Math.abs(dy) * 1.3f) {
-                    toggle();
-                    return true;
+                if (Math.abs(dx) > dp(64) && Math.abs(dx) > Math.abs(dy) * 1.3f) {
+                    if (dx > 0) {
+                        toggle();
+                        return true;
+                    }
+                    if ("agent".equals(foldKind(webView.getUrl()))) {
+                        webView.evaluateJavascript(
+                                "(function(){if(window.__agentOpenSystem){window.__agentOpenSystem();return 'ok'}return 'no'})()",
+                                null);
+                        return true;
+                    }
                 }
             } else if (event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
                 tracking = false;
