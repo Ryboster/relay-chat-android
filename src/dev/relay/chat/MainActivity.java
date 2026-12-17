@@ -6,8 +6,10 @@ import android.app.DownloadManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.net.Uri;
+import android.provider.OpenableColumns;
 import android.net.http.SslCertificate;
 import android.net.http.SslError;
 import android.os.Build;
@@ -483,12 +485,60 @@ public class MainActivity extends Activity {
     }
 
     /** Gallery/recorder content:// URIs often stall mid-upload in WebView. Copy first. */
+    private String pickedFileName(Uri src) {
+        String name = null;
+        try (Cursor c = getContentResolver().query(src, new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                int idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (idx >= 0) name = c.getString(idx);
+            }
+        } catch (Exception ignored) {
+        }
+        if (name == null || name.isEmpty()) name = src.getLastPathSegment();
+        if (name == null || name.isEmpty()) name = "file";
+        name = name.replace('\\', '/');
+        int slash = name.lastIndexOf('/');
+        if (slash >= 0) name = name.substring(slash + 1);
+        name = name.replaceAll("[^A-Za-z0-9._-]", "_");
+        if (name.isEmpty()) name = "file";
+        if (name.indexOf('.') < 0) {
+            String mime = null;
+            try { mime = getContentResolver().getType(src); } catch (Exception ignored) {}
+            String ext = extForMime(mime);
+            if (ext != null) name = name + ext;
+        }
+        if (name.length() > 80) {
+            int dot = name.lastIndexOf('.');
+            String ext = dot > 0 ? name.substring(dot) : "";
+            String stem = dot > 0 ? name.substring(0, dot) : name;
+            int keep = Math.max(1, 80 - ext.length());
+            if (stem.length() > keep) stem = stem.substring(stem.length() - keep);
+            name = stem + ext;
+        }
+        return name;
+    }
+
+    private static String extForMime(String mime) {
+        if (mime == null) return null;
+        mime = mime.toLowerCase();
+        if (mime.equals("video/mp4")) return ".mp4";
+        if (mime.equals("video/quicktime")) return ".mov";
+        if (mime.equals("video/webm")) return ".webm";
+        if (mime.equals("audio/mpeg")) return ".mp3";
+        if (mime.equals("audio/mp4") || mime.equals("audio/aac")) return ".m4a";
+        if (mime.equals("image/jpeg")) return ".jpg";
+        if (mime.equals("image/png")) return ".png";
+        if (mime.equals("image/webp")) return ".webp";
+        if (mime.equals("application/pdf")) return ".pdf";
+        if (mime.startsWith("video/")) return ".mp4";
+        if (mime.startsWith("audio/")) return ".m4a";
+        if (mime.startsWith("image/")) return ".jpg";
+        return null;
+    }
+
     private Uri copyToCache(Uri src) {
         if (src == null) return null;
-        String last = src.getLastPathSegment();
-        if (last == null || last.isEmpty()) last = "file";
-        last = last.replaceAll("[^A-Za-z0-9._-]", "_");
-        if (last.length() > 80) last = last.substring(last.length() - 80);
+        String last = pickedFileName(src);
         File out = new File(getCacheDir(), "up-" + System.currentTimeMillis() + "-" + last);
         try (InputStream in = getContentResolver().openInputStream(src)) {
             if (in == null) return null;

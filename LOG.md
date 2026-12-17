@@ -1,6 +1,7 @@
 # Log
 
 ## 2026-12-17
+- v2.28: cache copies of picked files keep the real display name and extension (mp4 was being stored with no suffix, so chat saved it as .bin).
 - v2.27: file uploads from the picker were stalling around 3% on recordings. WebView now has content/file access, and picked URIs are copied into app cache before the page uploads them.
 
 ## 2026-12-16
