@@ -33,8 +33,12 @@ import android.widget.EditText;
 import android.widget.ProgressBar;
 import android.widget.Toast;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.security.MessageDigest;
 import java.security.cert.X509Certificate;
+import java.util.ArrayList;
 
 /**
  * WebView shell for the portal. The phone back button is owned here, not by
@@ -142,8 +146,8 @@ public class MainActivity extends Activity {
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setMediaPlaybackRequiresUserGesture(false);
-        settings.setAllowFileAccess(false);
-        settings.setAllowContentAccess(false);
+        settings.setAllowFileAccess(true);
+        settings.setAllowContentAccess(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(false);
         settings.setSupportMultipleWindows(false);
         settings.setLoadWithOverviewMode(true);
@@ -449,18 +453,56 @@ public class MainActivity extends Activity {
             return;
         }
         if (fileCallback == null) return;
-        Uri[] results = null;
-        if (resultCode == RESULT_OK && data != null) {
-            if (data.getClipData() != null) {
-                int count = data.getClipData().getItemCount();
-                results = new Uri[count];
-                for (int i = 0; i < count; i++) results[i] = data.getClipData().getItemAt(i).getUri();
-            } else if (data.getData() != null) {
-                results = new Uri[] { data.getData() };
-            }
-        }
-        fileCallback.onReceiveValue(results);
+        final ValueCallback<Uri[]> callback = fileCallback;
         fileCallback = null;
+        if (resultCode != RESULT_OK || data == null) {
+            callback.onReceiveValue(null);
+            return;
+        }
+        final ArrayList<Uri> picked = new ArrayList<>();
+        if (data.getClipData() != null) {
+            int count = data.getClipData().getItemCount();
+            for (int i = 0; i < count; i++) picked.add(data.getClipData().getItemAt(i).getUri());
+        } else if (data.getData() != null) {
+            picked.add(data.getData());
+        }
+        if (picked.isEmpty()) {
+            callback.onReceiveValue(null);
+            return;
+        }
+        Toast.makeText(this, "Preparing file...", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            Uri[] results = new Uri[picked.size()];
+            for (int i = 0; i < picked.size(); i++) {
+                Uri src = picked.get(i);
+                Uri copied = copyToCache(src);
+                results[i] = copied != null ? copied : src;
+            }
+            runOnUiThread(() -> callback.onReceiveValue(results));
+        }).start();
+    }
+
+    /** Gallery/recorder content:// URIs often stall mid-upload in WebView. Copy first. */
+    private Uri copyToCache(Uri src) {
+        if (src == null) return null;
+        String last = src.getLastPathSegment();
+        if (last == null || last.isEmpty()) last = "file";
+        last = last.replaceAll("[^A-Za-z0-9._-]", "_");
+        if (last.length() > 80) last = last.substring(last.length() - 80);
+        File out = new File(getCacheDir(), "up-" + System.currentTimeMillis() + "-" + last);
+        try (InputStream in = getContentResolver().openInputStream(src)) {
+            if (in == null) return null;
+            try (FileOutputStream os = new FileOutputStream(out)) {
+                byte[] buf = new byte[256 * 1024];
+                int n;
+                while ((n = in.read(buf)) != -1) os.write(buf, 0, n);
+                os.flush();
+            }
+            return Uri.fromFile(out);
+        } catch (Exception e) {
+            if (out.exists()) out.delete();
+            return null;
+        }
     }
 
     @Override

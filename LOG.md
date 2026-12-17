@@ -1,5 +1,8 @@
 # Log
 
+## 2026-12-17
+- v2.27: file uploads from the picker were stalling around 3% on recordings. WebView now has content/file access, and picked URIs are copied into app cache before the page uploads them.
+
 ## 2026-12-16
 - v2.26: stacked panels can be closed. Opposite swipe or a second swipe dismisses the open panel; opening one closes the other.
 - v2.25: swipe-left on Agent Webchat opens the System panel.
